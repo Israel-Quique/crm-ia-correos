@@ -74,7 +74,18 @@ class PostalCampaignRegistry extends Component
     private function campaignQuery(): Builder
     {
         $query = PostalCampaign::query()
-            ->whereJsonContains('filters->scope', $this->scope);
+            // Las campañas creadas antes de guardar `filters.scope` solo tienen
+            // el origen de datos. Mantenerlas visibles evita perder el histórico.
+            ->where(function (Builder $scopeQuery): void {
+                $scopeQuery
+                    ->whereJsonContains('filters->scope', $this->scope)
+                    ->orWhere('filters->source', $this->scope === 'nacional' ? 'siop' : 'sitra')
+                    // Campañas aún más antiguas no guardaban ni scope ni source;
+                    // su ámbito se puede determinar por los paquetes asociados.
+                    ->orWhereHas('messages.package', function (Builder $packageQuery): void {
+                        $packageQuery->where('source', $this->scope === 'nacional' ? 'siop' : 'sitra');
+                    });
+            });
 
         if (trim($this->campaignSearch) !== '') {
             $query->whereLike('name', '%'.trim($this->campaignSearch).'%');

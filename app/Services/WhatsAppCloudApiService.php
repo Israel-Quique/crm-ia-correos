@@ -165,7 +165,7 @@ class WhatsAppCloudApiService
         return $response->json();
     }
 
-    public function sendTemplate(string $to, string $name, string $language = 'es', ?bool $testMode = null, array $parameters = []): array
+    public function sendTemplate(string $to, string $name, string $language = 'es', ?bool $testMode = null, array $parameters = [], string $headerImageUrl = ''): array
     {
         $this->ensureConfigured();
         $to = $this->resolveRecipient(preg_replace('/[^0-9]/', '', $to) ?? '', $testMode);
@@ -176,6 +176,10 @@ class WhatsAppCloudApiService
         $template = ['name' => $name, 'language' => ['code' => $language]];
         if ($parameters !== []) {
             $template['components'] = [['type' => 'body', 'parameters' => array_map(fn (string $value): array => ['type' => 'text', 'text' => $value], $parameters)]];
+        }
+        if ($headerImageUrl !== '') {
+            $template['components'] ??= [];
+            $template['components'][] = ['type' => 'header', 'parameters' => [['type' => 'image', 'image' => ['link' => $headerImageUrl]]]];
         }
         $response = $this->client()->retry(3, 1000, throw: false)->post($this->endpoint(), [
             'messaging_product' => 'whatsapp',
@@ -238,22 +242,31 @@ class WhatsAppCloudApiService
         $originalPhone = $message->phone;
         $campaign = $message->campaign;
         $campaignTemplate = (string) $campaign->template;
-        if ($campaign->campaign_type === 'promocional' && str_starts_with($campaignTemplate, 'meta:')) {
-            [$name, $language, $parameterCount] = array_pad(explode('|', substr($campaignTemplate, 5), 3), 3, '0');
+        if ($campaign->campaign_type === 'promocional') {
+            if (! str_starts_with($campaignTemplate, 'meta:')) {
+                throw new RuntimeException('La campaña promocional no tiene una plantilla de Meta válida; no se enviará como mensaje operativo.');
+            }
+
+            [$name, $language, $parameterCount, $headerImageEncoded] = array_pad(explode('|', substr($campaignTemplate, 5), 4), 4, '');
             if ((int) $parameterCount === 0) {
                 $parameterCount = $this->messageTemplateParameterCount($name, $language);
             }
             $package = $message->package;
-            $values = array_values(array_filter([
+            // No eliminar valores vacíos: cada posición corresponde a {{1}},
+            // {{2}}, etc. y Meta rechaza la plantilla si se desplazan.
+            $values = [
                 (string) ($package?->recipient ?: 'cliente'),
-                (string) ($package?->tracking_number ?: ''),
-                (string) ($package?->current_event ?: ''),
+                (string) ($package?->tracking_number ?: 'sin guía'),
+                (string) ($package?->current_event ?: 'actualizado'),
                 now()->format('d/m/Y'),
                 now()->format('H:i'),
-            ], fn (string $value): bool => $value !== ''));
-            $result = $this->sendTemplate((string) $message->phone, $name, $language, false, array_slice($values, 0, (int) $parameterCount));
-        } else {
+            ];
+            $headerImageUrl = $headerImageEncoded !== '' ? (base64_decode($headerImageEncoded, true) ?: '') : '';
+            $result = $this->sendTemplate((string) $message->phone, $name, $language, false, array_slice($values, 0, (int) $parameterCount), $headerImageUrl);
+        } elseif ($campaign->campaign_type === 'operativa') {
             $result = $this->sendText((string) $message->phone, $message->message, false);
+        } else {
+            throw new RuntimeException('Tipo de campaña no reconocido; no se enviará el mensaje.');
         }
         $providerId = data_get($result, 'messages.0.id');
         $message->update(['status' => 'sent', 'provider_message_id' => $providerId, 'sent_at' => now(), 'error_message' => null, 'phone' => $originalPhone]);
@@ -273,7 +286,7 @@ class WhatsAppCloudApiService
                     continue;
                 }
                 preg_match_all('/\{\{(\d+)\}\}/', (string) ($component['text'] ?? ''), $matches);
-                return count($matches[1] ?? []);
+                return empty($matches[1]) ? 0 : max(array_map('intval', $matches[1]));
             }
         }
         return 0;

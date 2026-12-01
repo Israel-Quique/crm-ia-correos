@@ -31,7 +31,9 @@ class PostalCampaignManager extends Component
     public array $metaTemplates = [];
     public array $metaTemplateLanguages = [];
     public array $metaTemplateParameterCounts = [];
+    public array $metaTemplateHeaderFormats = [];
     public string $selectedMetaTemplate = '';
+    public string $metaHeaderImageUrl = '';
 
     public function loadMetaTemplates(WhatsAppCloudApiService $whatsapp): void
     {
@@ -49,13 +51,20 @@ class PostalCampaignManager extends Component
             $this->metaTemplateParameterCounts = $approved->mapWithKeys(function (array $template): array {
                 $body = data_get(collect($template['components'] ?? [])->firstWhere('type', 'BODY'), 'text', '');
                 preg_match_all('/\{\{(\d+)\}\}/', (string) $body, $matches);
-                return [$template['name'] => count($matches[1] ?? [])];
+                // Meta espera la cantidad definida por el índice más alto,
+                // no la cantidad de coincidencias (puede haber índices repetidos).
+                return [$template['name'] => empty($matches[1]) ? 0 : max(array_map('intval', $matches[1]))];
+            })->all();
+            $this->metaTemplateHeaderFormats = $approved->mapWithKeys(function (array $template): array {
+                $header = collect($template['components'] ?? [])->firstWhere('type', 'HEADER');
+                return [$template['name'] => strtoupper((string) ($header['format'] ?? ''))];
             })->all();
         } catch (\Throwable $exception) {
             report($exception);
             $this->metaTemplates = [];
             $this->metaTemplateLanguages = [];
             $this->metaTemplateParameterCounts = [];
+            $this->metaTemplateHeaderFormats = [];
         }
     }
 
@@ -697,9 +706,11 @@ class PostalCampaignManager extends Component
         $this->validate($rules);
         if ($this->campaignType === 'promocional') {
             $this->validate(['selectedMetaTemplate' => 'required|string|max:512']);
+            $headerFormat = $this->metaTemplateHeaderFormats[$this->selectedMetaTemplate] ?? '';
+            $this->validate(['metaHeaderImageUrl' => [$headerFormat === 'IMAGE' ? 'required' : 'nullable', 'url', 'max:2048']]);
             $language = $this->metaTemplateLanguages[$this->selectedMetaTemplate] ?? 'es';
             $parameterCount = $this->metaTemplateParameterCounts[$this->selectedMetaTemplate] ?? 0;
-            $this->template = 'meta:'.$this->selectedMetaTemplate.'|'.$language.'|'.$parameterCount;
+            $this->template = 'meta:'.$this->selectedMetaTemplate.'|'.$language.'|'.$parameterCount.'|'.base64_encode($this->metaHeaderImageUrl);
         }
         $this->selectedEvents = $this->eventFilter === '' ? [] : [$this->eventFilter];
         $packages = $this->filteredPackageCollection();

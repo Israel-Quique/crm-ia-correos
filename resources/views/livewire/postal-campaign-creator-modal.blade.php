@@ -61,6 +61,10 @@
                         </select>
                         @if(count($metaTemplates) === 0)<small>No se encontraron plantillas aprobadas de Meta.</small>@endif
                     </label>
+                    <label>Imagen del encabezado (URL pública)
+                        <input wire:model="metaHeaderImageUrl" type="url" class="input" placeholder="https://ejemplo.com/imagen.jpg">
+                        <small>Obligatoria si la plantilla usa encabezado de imagen. Meta debe poder acceder a la URL.</small>
+                    </label>
                 @endif
                 <label>Duración total (segundos)<input wire:model="intervalSeconds" type="number" min="30" class="input"><small>Mínimo 30 segundos.</small></label>
             </div>

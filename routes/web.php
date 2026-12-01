@@ -132,6 +132,7 @@ Route::middleware('auth')->group(function () {
     Route::view('/tarifas', 'tariffs')->name('tariffs');
     Route::view('/rastreo/nacional', 'postal-tracking', ['scope' => 'nacional'])->name('tracking.national');
     Route::view('/rastreo/internacional', 'postal-tracking', ['scope' => 'internacional'])->name('tracking.international');
+    Route::view('/reclamos-postales', 'postal-claims')->name('postal-claims');
     Route::view('/assistant/seguimiento-nacional', 'prompt-manager', ['aiMode' => 'seguimiento_nacional'])->name('assistant.tracking.national');
     Route::view('/assistant/seguimiento-internacional', 'prompt-manager', ['aiMode' => 'seguimiento_internacional'])->name('assistant.tracking.international');
     Route::view('/assistant/cotizaciones', 'prompt-manager', ['aiMode' => 'cotizaciones'])->name('assistant.quotes');

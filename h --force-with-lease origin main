@@ -1,0 +1,48 @@
+[33mcommit 3a7c037f7856d1568329ed824f23bc623ba806c0[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/correos[m[33m, [m[1;32mcorreos[m[33m)[m
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Fri Nov 27 16:52:28 2026 -0400
+
+    Correos
+
+[33mcommit 5daab8516e94be503435fb6520352cd6806d00e5[m[33m ([m[1;31morigin/main[m[33m)[m
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Wed Nov 25 10:19:24 2026 -0400
+
+    Primera face del proyecto 25/11/2026
+
+[33mcommit f91c26b5ebf8f995191f9fdb1c0366e4341deab8[m
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Fri Nov 13 19:27:25 2026 -0400
+
+    arbol de decision y campañas ademas de arreglos de estilos del sistema
+
+[33mcommit f134df6b993731287f55fe53ea5569c1809ff7ed[m
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Fri Nov 6 09:51:21 2026 -0400
+
+    Cambio y eliminacion del dashboard
+
+[33mcommit 3de18a7f2ea5a4ce0ea0f281197dea38e1395714[m
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Thu Nov 5 17:45:03 2026 -0400
+
+    Cambios grandes y vistas y funcionalidades del proyecto por parte de chat y mesanejs
+
+[33mcommit 072780aa9e9d66cf635a27064210482d5d92f1c9[m
+Merge: b5edb5f 1b4081c
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Wed Oct 28 11:13:46 2026 -0400
+
+    readme
+
+[33mcommit 1b4081c379db9171d9c5a8a314b03f502037389c[m
+Author: fleeforget <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Wed Oct 28 11:00:13 2026 -0400
+
+    Initial commit
+
+[33mcommit b5edb5f59fa84896b9e8a40b13a22d36f329bd6c[m
+Author: Israel-Quique <64068906+Israel-Quique@users.noreply.github.com>
+Date:   Wed Oct 28 10:47:41 2026 -0400
+
+    primera version del proyecto con mensajes masivos ademas de correcciones del agente con respecto a cotizaciones de delivery express y ems

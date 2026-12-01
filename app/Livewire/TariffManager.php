@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Services\DeliveryExpressQuoteService;
 use App\Services\PostarQuoteService;
+use App\Models\DeliveryExpressRate;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -75,6 +76,13 @@ class TariffManager extends Component
     public ?string $height = null;
     public ?array $emsQuote = null;
     public ?string $emsError = null;
+
+    public function mount(): void
+    {
+        $this->deliveryRates = DeliveryExpressRate::query()->orderBy('id')->get()->map(fn (DeliveryExpressRate $rate) => $rate->payload)->filter()->values()->all();
+        $lastSync = DeliveryExpressRate::max('synced_at');
+        $this->ratesLoadedAt = $lastSync ? \Illuminate\Support\Carbon::parse($lastSync)->format('d/m/Y H:i:s') : null;
+    }
 
     public function updatedRateSearch(): void
     {

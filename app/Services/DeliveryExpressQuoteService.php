@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\DeliveryExpressRate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class DeliveryExpressQuoteService
@@ -59,7 +61,8 @@ class DeliveryExpressQuoteService
 
     public function rates(): array
     {
-        $response = Http::timeout((int) config('services.delivery_express.timeout', 15))
+        try {
+            $response = Http::timeout((int) config('services.delivery_express.timeout', 15))
             ->acceptJson()
             ->withOptions(['verify' => (bool) config('services.delivery_express.verify_ssl', false)])
             ->withToken((string) config('services.delivery_express.token'))
@@ -73,7 +76,36 @@ class DeliveryExpressQuoteService
         $rates = $this->extractRates($payload);
         if ($rates === []) throw new RuntimeException('El tarifario devolvió un formato inválido o sin tarifas.');
 
-        return $rates;
+            $this->syncRates($rates);
+            return $rates;
+        } catch (\Throwable $exception) {
+            $cached = DeliveryExpressRate::query()->orderBy('id')->get()->map(fn (DeliveryExpressRate $rate) => $rate->payload)->all();
+            if ($cached !== []) {
+                Log::warning('API de Delivery Express no disponible; usando tarifario local.', ['error' => $exception->getMessage(), 'rates' => count($cached)]);
+                return $cached;
+            }
+            throw $exception;
+        }
+    }
+
+    private function syncRates(array $rates): void
+    {
+        $now = now(); $keys = [];
+        DB::transaction(function () use ($rates, $now, &$keys): void {
+            foreach ($rates as $rate) {
+                $key = hash('sha256', json_encode($rate, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)); $keys[] = $key;
+                DeliveryExpressRate::updateOrCreate(['rate_key' => $key], [
+                    'origin' => (string) data_get($rate, 'origen.nombre_origen', $rate['origen'] ?? ''),
+                    'destination' => (string) data_get($rate, 'destino.nombre_destino', $rate['destino'] ?? ''),
+                    'service_mode' => (string) data_get($rate, 'servicio_extra.nombre', $rate['servicio_extra'] ?? ''),
+                    'min_weight_kg' => $rate['min_weight_kg'] ?? $rate['peso_minimo'] ?? null,
+                    'max_weight_kg' => $rate['max_weight_kg'] ?? $rate['peso_maximo'] ?? null,
+                    'base_price' => is_numeric($rate['peso1'] ?? null) ? $rate['peso1'] : null,
+                    'currency' => $rate['currency'] ?? $rate['moneda'] ?? 'BOB', 'payload' => $rate, 'synced_at' => $now,
+                ]);
+            }
+            DeliveryExpressRate::whereNotIn('rate_key', $keys)->delete();
+        });
     }
 
     private function extractRates(mixed $payload): array
