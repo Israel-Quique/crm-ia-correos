@@ -59,7 +59,12 @@ class WhatsAppAutoReplyService
             return;
         }
 
-        if ($testMode && ! $this->testNumbers->contains($incomingPhone)) {
+        $isRegisteredInbound = WhatsAppMessage::query()
+            ->where('phone', $incomingPhone)
+            ->where('direction', 'inbound')
+            ->exists();
+
+        if ($testMode && ! $this->testNumbers->contains($incomingPhone) && ! $isRegisteredInbound) {
             $incoming->forceFill(['auto_reply_status' => 'ignored'])->save();
             return;
         }

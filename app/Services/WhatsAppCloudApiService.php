@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\WhatsAppMessage;
 use App\Models\PostalCampaignMessage;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -12,6 +13,33 @@ use App\Services\WhatsAppTestNumberRegistry;
 
 class WhatsAppCloudApiService
 {
+    public function listMessageTemplates(): array
+    {
+        $this->ensureConfigured();
+
+        $businessAccountId = (string) config('services.whatsapp.business_account_id');
+        if ($businessAccountId === '') {
+            throw new RuntimeException('WhatsApp Cloud API no está configurada: falta business_account_id.');
+        }
+
+        $templates = [];
+        $url = "https://graph.facebook.com/{$this->apiVersion()}/{$businessAccountId}/message_templates";
+        $query = [
+            'limit' => 250,
+            'fields' => 'id,name,language,status,category,components,quality_score,previous_quality_score',
+        ];
+
+        do {
+            $response = $this->authenticatedClient()->get($url, $query)->throw();
+            $templates = array_merge($templates, $response->json('data', []));
+            $next = $response->json('paging.next');
+            $url = is_string($next) && $next !== '' ? $next : null;
+            $query = [];
+        } while ($url !== null);
+
+        return $templates;
+    }
+
     public function downloadInboundImage(string $mediaId, string $messageId, string $mediaType = 'image'): array
     {
         $token = (string) config('services.whatsapp.access_token');
@@ -112,7 +140,14 @@ class WhatsAppCloudApiService
             throw new RuntimeException('El número de WhatsApp está vacío o no es válido.');
         }
 
-        if (! $testMode || $testNumbers->contains($to)) {
+        // Un chat que ya recibió un mensaje de WhatsApp es un destinatario
+        // explícito: responderle no debe redirigirse al número de prueba.
+        $isExistingChat = WhatsAppMessage::query()
+            ->where('phone', $to)
+            ->where('direction', 'inbound')
+            ->exists();
+
+        if (! $testMode || $testNumbers->contains($to) || $isExistingChat) {
             return ['response' => $this->sendText($to, $text, false), 'recipient' => $to];
         }
 
