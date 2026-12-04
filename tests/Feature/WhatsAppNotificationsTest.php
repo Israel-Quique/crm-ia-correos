@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Livewire\WhatsAppNotifications;
 use App\Models\WhatsAppMessage;
+use App\Models\PostalClaim;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -54,5 +55,26 @@ class WhatsAppNotificationsTest extends TestCase
             ->assertOk()
             ->assertSee('topbar-tools')
             ->assertSee(self::PHONE);
+    }
+
+    public function test_open_claims_are_highlighted_with_tracking_number_and_phone(): void
+    {
+        PostalClaim::create([
+            'claim_number' => 'REC-202612-00999',
+            'customer_name' => 'Cliente con reclamo',
+            'customer_phone' => self::PHONE,
+            'tracking_number' => 'NA123456789',
+            'category' => 'delay',
+            'priority' => 'high',
+            'status' => 'open',
+            'description' => 'El paquete está demorado.',
+        ]);
+
+        Livewire::test(WhatsAppNotifications::class)
+            ->assertSee('Reclamos pendientes')
+            ->assertSee('REC-202612-00999')
+            ->assertSee('NA123456789')
+            ->assertSee(self::PHONE)
+            ->assertSee(route('chat', ['phone' => self::PHONE]));
     }
 }

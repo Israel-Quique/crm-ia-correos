@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Models\WhatsAppMessage;
+use App\Models\PostalClaim;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -52,10 +53,16 @@ class WhatsAppNotifications extends Component
             ->latest('id')
             ->limit(6)
             ->get();
+        $openClaims = PostalClaim::query()
+            ->whereIn('status', ['open', 'in_progress'])
+            ->latest('updated_at')
+            ->limit(5)
+            ->get();
 
         return view('livewire.whatsapp-notifications', [
             'unreadCount' => $unreadCount,
             'recentMessages' => $recentMessages,
+            'openClaims' => $openClaims,
         ]);
     }
 }
