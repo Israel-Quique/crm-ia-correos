@@ -2,7 +2,7 @@
 @php($campaigns = $this->campaigns)
 @php($campaignSummary = $this->campaignSummary)
 @php($isSending = (bool) $campaignSummary->is_sending)
-<div class="welcome"><div><h1>Campañas {{ $scope === 'nacional' ? 'nacionales' : 'internacionales' }} @if($isSending)<span class="registry-system-badge"><i></i>Envíos activos</span>@endif</h1><p>Gestión de campañas postales y seguimiento directo.</p></div><button type="button" class="primary-btn registry-create-trigger" x-on:click="document.getElementById('registryCreateCampaign').showModal()" wire:click="openCreateCampaign">＋ Crear campaña</button></div>
+<div class="welcome"><div><h1>Campañas @if($isSending)<span class="registry-system-badge"><i></i>Envíos activos</span>@endif</h1><p>Gestión unificada de campañas nacionales e internacionales.</p></div><button type="button" class="primary-btn registry-create-trigger" x-on:click="document.getElementById('registryCreateCampaign').showModal()" wire:click="openCreateCampaign">＋ Crear campaña</button></div>
 @if($campaignFeedback)<div class="card" role="status">{{ $campaignFeedback }}</div>@endif
 @if($campaignError)<div class="card" role="alert">{{ $campaignError }}</div>@endif
 <section class="registry-summary" aria-label="Resumen de campañas">
@@ -113,13 +113,13 @@
 </div>
 </section>
 <dialog id="registryCreateCampaign" class="campaign-history-modal registry-create-modal" wire:ignore.self x-effect="$wire.showCreateCampaign && !$el.open && $el.showModal()" x-on:campaign-modal-close.window="$el.close()" x-on:close="$wire.set('showCreateCampaign', false)">
-    <div class="modal-head"><div><h2>Nueva campaña {{ $scope }}</h2><p>Filtra los paquetes y configura los mensajes; se enviarán automáticamente al crearla.</p></div><button type="button" class="modal-close" onclick="this.closest('dialog').close()" aria-label="Cerrar">×</button></div>
+    <div class="modal-head"><div><h2>Nueva campaña</h2><p>Selecciona el ámbito, filtra los paquetes actualizados hoy y configura los mensajes.</p></div><button type="button" class="modal-close" onclick="this.closest('dialog').close()" aria-label="Cerrar">×</button></div>
     <div class="registry-creator-loading" wire:loading wire:target="openCreateCampaign" role="status" aria-live="polite">
         <span class="registry-creator-spinner" aria-hidden="true"></span>
         <span>Cargando paquetes y filtros...</span>
     </div>
     @if($showCreateCampaign)
-    <livewire:postal-campaign-manager :scope="$scope" :modal-mode="true" :key="'campaign-creator-'.$scope" lazy />
+    <livewire:postal-campaign-manager :scope="$scope === 'all' ? 'nacional' : $scope" :modal-mode="true" :key="'campaign-creator-'.$scope" lazy />
     @endif
 </dialog>
 @if($infoCampaignId && $this->infoCampaign)

@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Livewire\AutomaticResponses;
 use App\Models\AutomaticResponse;
+use App\Models\User;
 use App\Services\AutomaticResponseMatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
+use ZipArchive;
 
 class AutomaticResponsesTest extends TestCase
 {
@@ -52,6 +54,65 @@ class AutomaticResponsesTest extends TestCase
             'name' => '',
             'template' => '',
         ]);
+    }
+
+    public function test_response_triggers_are_available_from_a_view_button_and_modal(): void
+    {
+        AutomaticResponse::create([
+            'scope' => 'general',
+            'type' => 'tracking',
+            'key' => 'rastreo_postal',
+            'name' => 'Consulta de rastreo',
+            'template' => 'Compárteme el número de guía.',
+            'trigger_phrases' => ['quiero rastrear'],
+            'active' => true,
+        ]);
+
+        Livewire::test(AutomaticResponses::class)
+            ->assertSee('Ver detonantes')
+            ->assertSee('aria-label="Ver detonantes de Consulta de rastreo"', false)
+            ->assertSee('class="response-triggers-modal"', false)
+            ->assertSee('“quiero rastrear”');
+    }
+
+    public function test_it_exports_all_automatic_responses_as_a_word_document(): void
+    {
+        foreach (range(1, 10) as $index) {
+            AutomaticResponse::create([
+                'scope' => 'general',
+                'type' => 'tracking',
+                'key' => 'export_key_'.$index,
+                'name' => 'Exportación '.$index,
+                'template' => 'Respuesta de exportación '.$index,
+                'trigger_phrases' => ['detonante exportado '.$index],
+                'active' => $index % 2 === 0,
+            ]);
+        }
+
+        $response = $this->actingAs(User::factory()->create())
+            ->get(route('automatic-responses.export'));
+
+        $response->assertOk()
+            ->assertHeader('content-disposition', 'attachment; filename=respuestas-automaticas.docx')
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+        $path = $response->baseResponse->getFile()->getPathname();
+        $archive = new ZipArchive();
+
+        try {
+            $this->assertTrue($archive->open($path));
+            $document = $archive->getFromName('word/document.xml');
+            $this->assertIsString($document);
+            $this->assertStringContainsString('Exportación 10', $document);
+            $this->assertStringContainsString('Respuesta de exportación 10', $document);
+            $this->assertStringNotContainsString('Detonantes:', $document);
+            $this->assertStringNotContainsString('detonante exportado 10', $document);
+        } finally {
+            $archive->close();
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
     }
 
     public function test_it_edits_an_existing_response_without_creating_a_duplicate(): void

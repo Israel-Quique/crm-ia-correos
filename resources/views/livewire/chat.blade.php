@@ -1,4 +1,41 @@
-<div wire:poll.5s="refreshChat" class="chat-content" x-data="{ previewImage: null }" @keydown.escape.window="previewImage = null">
+<div
+    wire:poll.5s="refreshChat"
+    class="chat-content"
+    x-data="{
+        previewImage: null,
+        async copyMessage(text, button) {
+            let copied = false;
+            try {
+                if (navigator.clipboard && window.isSecureContext) {
+                    try {
+                        await navigator.clipboard.writeText(text);
+                        copied = true;
+                    } catch (error) {
+                        console.warn('El portapapeles del navegador no está disponible; se intentará el método alternativo.', error);
+                    }
+                }
+                if (!copied) {
+                    const textarea = document.createElement('textarea');
+                    textarea.value = text;
+                    textarea.setAttribute('readonly', '');
+                    textarea.style.position = 'fixed';
+                    textarea.style.opacity = '0';
+                    document.body.appendChild(textarea);
+                    textarea.select();
+                    copied = document.execCommand('copy');
+                    textarea.remove();
+                    if (!copied) throw new Error('El navegador rechazó la copia al portapapeles.');
+                }
+                button.textContent = 'Copiado';
+            } catch (error) {
+                console.error('No se pudo copiar el mensaje.', error);
+                button.textContent = 'Error al copiar';
+            }
+            window.setTimeout(() => button.textContent = 'Copiar', 1500);
+        }
+    }"
+    @keydown.escape.window="previewImage = null"
+>
     <style>
         .chat-content{padding:20px;height:calc(100vh - 76px);display:flex;min-height:0}
         .chat-list,.conversation{background:#f7f8fa;border:1px solid #d5deea;overflow:hidden}
@@ -61,11 +98,29 @@
         .contact-profile-empty{color:#64748b;font-size:13px}
         .contact-link{display:block;margin-top:8px;color:#2563eb;font-size:12px;overflow-wrap:anywhere}
         .messages{padding:22px;flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px}
-        .message{max-width:min(78%,720px);padding:11px 14px;border-radius:16px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;box-shadow:0 1px 2px #0f172a12}
+        .message{position:relative;max-width:min(78%,720px);padding:11px 14px;border-radius:16px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;box-shadow:0 1px 2px #0f172a12}
         .message.out{background:#2875ed;color:#fff;margin-left:auto;border-bottom-right-radius:5px}
         .message.in{background:#fff;color:#172033;margin-right:auto;border:1px solid #d5deea;border-bottom-left-radius:5px}
         .message.campaign-message-focused{outline:2px solid #f59e0b;outline-offset:3px;scroll-margin-block:40px}
         .message-body{white-space:pre-wrap}
+        .message-menu{position:absolute;z-index:4;top:-11px;right:-8px}
+        .message-menu-toggle{display:grid;place-items:center;width:30px;height:26px;padding:0;border:1px solid #526373;border-radius:8px;background:#202c36;color:#f8fafc;font-size:19px;line-height:1;cursor:pointer;opacity:0;pointer-events:none;box-shadow:0 3px 8px #0f172a33;transition:opacity .15s ease}
+        .message:hover .message-menu-toggle,.message:focus-within .message-menu-toggle,.message-menu-toggle[aria-expanded="true"]{opacity:1;pointer-events:auto}
+        .message-menu-dropdown{position:absolute;top:30px;right:0;display:grid;min-width:136px;padding:5px;border:1px solid #526373;border-radius:9px;background:#202c36;box-shadow:0 8px 20px #0f172a55}
+        .message-menu-dropdown[x-cloak]{display:none}
+        .message-menu-dropdown button{width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:#f8fafc;text-align:left;font-size:12px;white-space:nowrap;cursor:pointer}
+        .message-menu-dropdown button:hover{background:#526373}
+        .message-edit-form{display:grid;gap:8px;min-width:min(360px,65vw)}
+        .message-edit-form textarea{width:100%;padding:8px;border:1px solid #94a3b8;border-radius:7px;font:inherit;resize:vertical}
+        .message-edit-actions{display:flex;justify-content:flex-end;gap:6px}
+        .message-edit-actions button{padding:6px 9px;border:1px solid #94a3b8;border-radius:7px;background:#fff;color:#172033;font-size:11px;cursor:pointer}
+        .message-edit-error{color:#fecaca;font-size:11px}
+        .chat-reply-preview{display:flex;align-items:center;gap:10px;padding:8px 14px;border-top:1px solid #d5deea;background:#fff}
+        .chat-reply-preview-copy{min-width:0;flex:1;border-left:3px solid #2875ed;padding-left:9px}
+        .chat-reply-preview-copy strong,.chat-reply-preview-copy span{display:block}
+        .chat-reply-preview-copy strong{font-size:11px;color:#2875ed}
+        .chat-reply-preview-copy span{overflow:hidden;color:#64748b;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+        .chat-reply-cancel{border:0;background:transparent;color:#64748b;font-size:18px;cursor:pointer}
         .message-source{font-size:10px;font-weight:700;opacity:.8;margin-bottom:5px}
         .message-meta{display:flex;justify-content:flex-end;align-items:center;gap:6px;font-size:10px;line-height:1.2;opacity:.82;margin-top:7px}
         .message-status-icon{font-size:13px;letter-spacing:-3px;padding-right:3px;font-weight:700}
@@ -126,6 +181,7 @@
         @media(max-width:900px){.app-shell .chat-content .chat-list{width:clamp(260px,32vw,300px)}.app-shell .chat-content .contact-profile{width:280px}}
         @media(max-width:420px){.app-shell .chat-content .thread{grid-template-columns:34px minmax(0,1fr);gap:8px;padding:10px 8px}.app-shell .chat-content .thread-avatar{width:34px;height:34px;border-radius:10px}.app-shell .chat-content .chat-list-head{padding-inline:13px}}
         @media(max-width:650px){.app-shell .chat-content{padding:10px;height:calc(100dvh - 58px)}.app-shell .chat-content .conversation{border-radius:14px}.app-shell .chat-content .contact-profile{width:min(330px,calc(100% - 20px))}.app-shell .chat-content .messages{padding:14px}.app-shell .chat-content .message{max-width:90%}}
+        @media(hover:none){.message-menu-toggle{opacity:1;pointer-events:auto}}
         @media(prefers-reduced-motion:reduce){.app-shell .chat-content *{scroll-behavior:auto!important;transition:none!important}}
         @media(max-width:900px){.contact-profile{width:280px}}
         @media(max-width:650px){.chat-content{padding:10px;height:calc(100vh - 60px);position:relative}.chat-list{display:none}.conversation{width:100%;border-radius:14px}.contact-profile{position:absolute;z-index:5;inset:10px 10px 10px auto;width:min(330px,calc(100% - 20px));border-left:1px solid #d5deea;border-radius:14px;box-shadow:0 12px 35px #0f172a40}.messages{padding:14px}.message{max-width:90%}}
@@ -154,9 +210,13 @@
         body.night-mode .contact-link{color:#93c5fd}
         body.night-mode .contact-profile-identity{border-bottom-color:#0b1426}
         body.night-mode .message.in{background:#172640;border-color:#334766;color:#e2e8f0}
+        body.night-mode .message-edit-form textarea{background:#0d172b;border-color:#405472;color:#f8fafc}
         body.night-mode .empty-chat,body.night-mode .personal-empty{color:#cbd5e1}
         body.night-mode .chat-composer{background:#111c31;border-color:#263858}
         body.night-mode .chat-composer .input{background:#0d172b;color:#f8fafc;border-color:#405472}
+        body.night-mode .chat-reply-preview{background:#111c31;border-color:#263858}
+        body.night-mode .chat-reply-preview-copy span{color:#aabbd1}
+        body.night-mode .chat-reply-cancel{color:#cbd5e1}
         body.night-mode .chat-error{background:#111c31}
         .app-shell .chat-content .contact-profile{background:#0b192c!important;color:#e2e8f0!important;border-color:#263858!important;border-left:3px solid #eab308!important}
         .app-shell .chat-content .contact-profile-head,.app-shell .chat-content .contact-profile-identity{background:linear-gradient(135deg,#0b192c,#102039)!important;border-color:#263858!important}
@@ -218,7 +278,7 @@
         @else
             <div class="chat-group-title">Chat global</div>
             <div class="chat-thread-list">
-                @foreach($filteredPersonalMessages->groupBy('phone') as $phone => $phoneMessages)
+                @foreach($filteredPersonalThreads as $phone => $phoneMessages)
                     <button class="thread {{ $selectedPhone === $phone ? 'selected' : '' }}" wire:click="selectPersonal('{{ $phone }}')" aria-label="Abrir chat con {{ $phoneMessages->first()->contact_name ?: $phone }}">
                         <span class="thread-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($phoneMessages->first()->contact_name ?: $phone, 0, 1)) }}</span>
                         <span class="thread-copy">
@@ -290,20 +350,62 @@
                     @endphp
                     <div
                         class="message {{ $conversationMessage['direction'] === 'outbound' ? 'out' : 'in' }}{{ $conversationMessage['is_campaign'] && $selectedCampaignMessage?->id === $chatMessage->id ? ' campaign-message-focused' : '' }}"
+                        x-data="{ actionsOpen: false }"
+                        x-on:click.outside="actionsOpen = false"
                         @if($conversationMessage['is_campaign'] && $selectedCampaignMessage?->id === $chatMessage->id) data-campaign-message-id="{{ $chatMessage->id }}" @endif
                     >
+                        @if($conversationMessage['is_campaign'] || ($editingMessageId !== $chatMessage->id && (trim((string) $conversationMessage['message']) !== '' || ! $conversationMessage['is_campaign'])))
+                            <div class="message-menu">
+                                <button
+                                    type="button"
+                                    class="message-menu-toggle"
+                                    aria-label="Abrir acciones del mensaje"
+                                    title="Acciones del mensaje"
+                                    x-bind:aria-expanded="actionsOpen.toString()"
+                                    x-on:click.stop="actionsOpen = !actionsOpen"
+                                >⋯</button>
+                                <div class="message-menu-dropdown" role="menu" x-cloak x-show="actionsOpen" x-transition x-on:keydown.escape.stop="actionsOpen = false">
+                                    @if(trim((string) $conversationMessage['message']) !== '')
+                                        <button type="button" role="menuitem" x-on:click.stop="copyMessage($el.closest('.message').querySelector('.message-body').innerText, $el); actionsOpen = false">Copiar</button>
+                                    @endif
+                                    @unless($conversationMessage['is_campaign'])
+                                        @if($chatMessage->provider_message_id)
+                                            <button type="button" role="menuitem" wire:click="replyToMessage({{ $chatMessage->id }})" x-on:click="actionsOpen = false">Responder</button>
+                                        @endif
+                                        @if($conversationMessage['direction'] === 'outbound' && $chatMessage->message_type === 'text')
+                                            <button type="button" role="menuitem" wire:click="beginEditMessage({{ $chatMessage->id }})" x-on:click="actionsOpen = false">Editar</button>
+                                        @endif
+                                        <button type="button" role="menuitem" wire:click="deleteMessage({{ $chatMessage->id }})" wire:confirm="¿Eliminar este mensaje del historial local del CRM? No se eliminará del WhatsApp del cliente." x-on:click="actionsOpen = false">Eliminar</button>
+                                    @endunless
+                                    @if($conversationMessage['is_campaign'] && $conversationMessage['campaign']?->status !== 'sending' && $status !== 'sending')
+                                        <button type="button" role="menuitem" wire:click="deleteCampaignMessage({{ $chatMessage->id }})" wire:confirm="¿Eliminar este mensaje del historial local de la campaña? Si ya fue enviado, no se eliminará del WhatsApp del cliente." x-on:click="actionsOpen = false">Eliminar</button>
+                                    @endif
+                                </div>
+                            </div>
+                        @endif
                         @if($conversationMessage['is_campaign'])
                             <div class="message-source">{{ $conversationMessage['campaign']?->name ?? 'Campaña' }} · Paquete {{ $conversationMessage['package']?->tracking_number ?? 'sin guía' }}</div>
                         @endif
-                        @if(in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) && data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path'))
-                            <button type="button" class="image-open-button" data-image-url="{{ route('whatsapp.media', $chatMessage) }}" @click="previewImage = $el.dataset.imageUrl" aria-label="Ampliar imagen">
-                                @if($chatMessage->message_type === 'video')<video class="message-image" controls preload="metadata"><source src="{{ route('whatsapp.media', $chatMessage) }}"></video>@elseif($chatMessage->message_type === 'audio')<audio controls><source src="{{ route('whatsapp.media', $chatMessage) }}"></audio>@elseif($chatMessage->message_type === 'document')<a href="{{ route('whatsapp.media', $chatMessage) }}" target="_blank" rel="noopener">📎 Descargar documento</a>@else<img class="message-image {{ $chatMessage->message_type === 'sticker' ? 'message-sticker' : '' }}" src="{{ route('whatsapp.media', $chatMessage) }}" alt="{{ $chatMessage->message_type === 'sticker' ? 'Sticker recibido' : 'Imagen recibida' }}">@endif
-                            </button>
-                        @endif
-                        @if($conversationMessage['message'])
-                            <div class="message-body">{{ $conversationMessage['message'] }}</div>
-                        @elseif(! $conversationMessage['is_campaign'] && (! in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) || ! data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path')))
-                            <div class="message-body">[{{ $this->messageTypeLabel($conversationMessage['message_type']) }}]</div>
+                        @if($editingMessageId === $chatMessage->id && ! $conversationMessage['is_campaign'])
+                            <form wire:submit="saveMessageEdit" class="message-edit-form">
+                                <textarea wire:model="editingMessageText" rows="3" aria-label="Editar mensaje"></textarea>
+                                @error('editingMessageText')<span class="message-edit-error">{{ $message }}</span>@enderror
+                                <div class="message-edit-actions">
+                                    <button type="button" wire:click="cancelMessageEdit">Cancelar</button>
+                                    <button type="submit">Guardar</button>
+                                </div>
+                            </form>
+                        @else
+                            @if(in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) && data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path'))
+                                <button type="button" class="image-open-button" data-image-url="{{ route('whatsapp.media', $chatMessage) }}" @click="previewImage = $el.dataset.imageUrl" aria-label="Ampliar imagen">
+                                    @if($chatMessage->message_type === 'video')<video class="message-image" controls preload="metadata"><source src="{{ route('whatsapp.media', $chatMessage) }}"></video>@elseif($chatMessage->message_type === 'audio')<audio controls><source src="{{ route('whatsapp.media', $chatMessage) }}"></audio>@elseif($chatMessage->message_type === 'document')<a href="{{ route('whatsapp.media', $chatMessage) }}" target="_blank" rel="noopener">📎 Descargar documento</a>@else<img class="message-image {{ $chatMessage->message_type === 'sticker' ? 'message-sticker' : '' }}" src="{{ route('whatsapp.media', $chatMessage) }}" alt="{{ $chatMessage->message_type === 'sticker' ? 'Sticker recibido' : 'Imagen recibida' }}">@endif
+                                </button>
+                            @endif
+                            @if($conversationMessage['message'])
+                                <div class="message-body">{{ $conversationMessage['message'] }}</div>
+                            @elseif(! $conversationMessage['is_campaign'] && (! in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) || ! data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path')))
+                                <div class="message-body">[{{ $this->messageTypeLabel($conversationMessage['message_type']) }}]</div>
+                            @endif
                         @endif
                         <div class="message-meta">
                             <span>{{ optional($conversationMessage['timestamp'])->timezone('America/La_Paz')->format('d/m/Y H:i') }}</span>
@@ -325,6 +427,12 @@
             @endif
         </div>
         @if($selectedPhone)
+            @if($replyToMessageId)
+                <div class="chat-reply-preview">
+                    <div class="chat-reply-preview-copy"><strong>Respondiendo</strong><span>{{ $replyToMessageText }}</span></div>
+                    <button type="button" class="chat-reply-cancel" wire:click="cancelReply" aria-label="Cancelar respuesta">×</button>
+                </div>
+            @endif
             <form wire:submit="sendMessage" class="chat-composer">
                 <input wire:model="message" class="input" placeholder="Escribe un mensaje para WhatsApp..." autocomplete="off">
                 <label class="chat-attach" title="Adjuntar foto, video, audio o documento">＋<input wire:model="attachment" type="file" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt" onchange="this.closest('form').querySelector('.chat-file-name').textContent=this.files[0]?.name||''"></label><span class="chat-file-name"></span>

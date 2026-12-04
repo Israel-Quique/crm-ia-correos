@@ -1,5 +1,5 @@
 <section class="card automatic-responses-card">
-<div class="card-title"><div><h2>Respuestas automáticas</h2><p class="filter-help">Los saludos, cotizaciones y rastreos se activan por el mensaje del cliente. Las respuestas de evento se usan al consultar una guía, según su último movimiento.</p></div><button type="button" class="primary-btn" wire:click="startCreate">＋ Crear mensaje</button></div>
+<div class="card-title"><div><h2>Respuestas automáticas</h2><p class="filter-help">Los saludos, cotizaciones y rastreos se activan por el mensaje del cliente. Las respuestas de evento se usan al consultar una guía, según su último movimiento.</p></div><div class="automatic-response-header-actions"><a href="{{ route('automatic-responses.export') }}" class="primary-btn automatic-response-export-button">Generar respuestas automáticas</a><button type="button" class="primary-btn" wire:click="startCreate">＋ Crear mensaje</button></div></div>
 @if(session()->has('automaticResponseSaved'))
     <p class="automatic-response-feedback" role="status">{{ session('automaticResponseSaved') }}</p>
 @endif
@@ -54,22 +54,16 @@
             </div>
             <span class="response-status {{ $response->active ? 'is-active' : 'is-inactive' }}">{{ $response->active ? 'Activa' : 'Inactiva' }}</span>
         </div>
-        <div class="response-match-context">
-            <strong>Detonantes:</strong>
-            <div class="response-match-examples">
-                @foreach($responseTriggers as $trigger => $sources)
-                    <span>“{{ $trigger }}”</span>
-                @endforeach
-            </div>
-            <p>
-                @if($response->type === 'event' && $response->key === 'saludo')
-                    Se activa cuando el mensaje coincide con el detonante de saludo.
-                @elseif($response->type === 'event')
-                    Se compara con el último evento de la guía cuando el cliente solicita un rastreo.
-                @else
-                    Se activa cuando el mensaje entrante coincide con uno de estos detonantes.
-                @endif
-            </p>
+        <div class="response-triggers-action">
+            <button
+                type="button"
+                class="action-btn response-triggers-button"
+                aria-label="Ver detonantes de {{ $response->name }}"
+                onclick="document.getElementById('responseTriggersModal-{{ $response->id }}').showModal()"
+            >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                Ver detonantes
+            </button>
         </div>
         <div class="response-copy">{{ $response->template }}</div>
         <div class="response-card-actions">
@@ -77,6 +71,31 @@
             <button type="button" wire:click="edit({{ $response->id }})" class="action-btn">✎ Editar</button>
             <button type="button" wire:click="delete({{ $response->id }})" wire:confirm="¿Eliminar esta respuesta?" class="action-btn danger">⌫ Eliminar</button>
         </div>
+        <dialog id="responseTriggersModal-{{ $response->id }}" class="response-triggers-modal" aria-labelledby="responseTriggersTitle-{{ $response->id }}">
+            <div class="response-triggers-modal-head">
+                <div>
+                    <h2 id="responseTriggersTitle-{{ $response->id }}">Detonantes</h2>
+                    <p>{{ $response->name }}</p>
+                </div>
+                <button type="button" class="modal-close" aria-label="Cerrar detonantes" onclick="this.closest('dialog').close()">×</button>
+            </div>
+            <div class="response-triggers-modal-body">
+                <div class="response-match-examples">
+                    @foreach($responseTriggers as $trigger => $sources)
+                        <span>“{{ $trigger }}”</span>
+                    @endforeach
+                </div>
+                <p>
+                    @if($response->type === 'event' && $response->key === 'saludo')
+                        Se activa cuando el mensaje coincide con el detonante de saludo.
+                    @elseif($response->type === 'event')
+                        Se compara con el último evento de la guía cuando el cliente solicita un rastreo.
+                    @else
+                        Se activa cuando el mensaje entrante coincide con uno de estos detonantes.
+                    @endif
+                </p>
+            </div>
+        </dialog>
     </article>
 @empty
     <div class="empty-log">{{ $scopeFilter !== 'all' || $typeFilter !== 'all' || $keyFilter !== 'all' || $statusFilter !== 'all' ? 'No hay respuestas que coincidan con los filtros seleccionados.' : 'Todavía no hay respuestas configuradas.' }}</div>
@@ -157,6 +176,8 @@
 <style>
 .automatic-responses-card{padding:18px;background:#fff!important;border:1px solid #dbe3ed!important;color:#172033}
 .automatic-responses-page .welcome h1{color:#172033}
+.automatic-response-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0}
+.automatic-response-header-actions .primary-btn{white-space:nowrap;text-decoration:none}
 .automatic-response-feedback{margin:12px 0;padding:10px 12px;border:1px solid #a7f3d0;border-radius:8px;background:#ecfdf5;color:#047857;font-size:13px}
 .automatic-response-filters{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:16px 0}
 .automatic-response-filters label{display:grid;gap:5px;font-size:12px;color:#475569}
@@ -167,11 +188,20 @@
 .response-card h3{margin:0 0 9px;font-size:15px;color:#172033}
 .response-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;color:#475569;font-size:11px}
 .response-meta code{background:#f1f5f9;color:#334155;border-radius:5px;padding:3px 6px}
-.response-match-context{margin-top:12px;padding:10px 12px;border:1px solid #e8d7aa;border-radius:9px;background:#fffbeb;color:#475569}
-.response-match-context>strong{display:block;color:#172033;font-size:12px}
 .response-match-examples{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 .response-match-examples>span{display:inline-block;padding:5px 8px;border:1px solid #f1dfb8;border-radius:6px;background:#fff;color:#704d0a;font-size:11px;font-weight:600;overflow-wrap:anywhere}
-.response-match-context p{margin:7px 0 0;color:#596579;font-size:10px;line-height:1.4}
+.response-triggers-action{margin-top:12px}
+.response-triggers-button{display:inline-flex;align-items:center;gap:7px}
+.response-triggers-button svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.response-triggers-modal{position:fixed;inset:0;margin:auto;border:1px solid #dbe3ed;border-radius:12px;padding:0;width:min(480px,calc(100% - 28px));max-height:calc(100dvh - 28px);overflow:auto;background:#fff;color:#172033;box-shadow:0 20px 70px #0f172a33}
+.response-triggers-modal::backdrop{background:#0b122066}
+.response-triggers-modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px;border-bottom:1px solid #e2e8f0}
+.response-triggers-modal-head h2{margin:0 0 4px;font-size:18px;color:#172033}
+.response-triggers-modal-head p{margin:0;color:#64748b;font-size:13px}
+.response-triggers-modal .modal-close{border:0;background:transparent;color:#334155;font-size:25px;cursor:pointer}
+.response-triggers-modal-body{padding:18px}
+.response-triggers-modal-body .response-match-examples{margin:0}
+.response-triggers-modal-body p{margin:14px 0 0;color:#596579;font-size:12px;line-height:1.5}
 .scope-badge{padding:4px 8px;border-radius:999px;font-weight:600}
 .scope-general{background:#fef3c7;color:#92400e}
 .scope-nacional{background:#dbeafe;color:#1d4ed8}
@@ -224,10 +254,14 @@ body.night-mode .response-card{background:#14213a;border-color:#334766}
 body.night-mode .response-card h3{color:#f8fafc}
 body.night-mode .response-meta{color:#cbd5e1}
 body.night-mode .response-meta code{background:#263858;color:#e2e8f0}
-body.night-mode .response-match-context{border-color:#70551d;background:#211c12;color:#cbd5e1}
-body.night-mode .response-match-context>strong{color:#f8fafc}
 body.night-mode .response-match-examples>span{border-color:#70551d;background:#2c2518;color:#facc15}
-body.night-mode .response-match-context p{color:#cbd5e1}
+body.night-mode .response-triggers-modal{background:#0d172b;border-color:#334766;color:#f8fafc;box-shadow:0 20px 70px #0008}
+body.night-mode .response-triggers-modal::backdrop{background:#0b1220aa}
+body.night-mode .response-triggers-modal-head{border-bottom-color:#263858}
+body.night-mode .response-triggers-modal-head h2{color:#f8fafc}
+body.night-mode .response-triggers-modal-head p,
+body.night-mode .response-triggers-modal-body p{color:#cbd5e1}
+body.night-mode .response-triggers-modal .modal-close{color:#e2e8f0}
 body.night-mode .response-copy{color:#e2e8f0}
 body.night-mode .response-card-actions{border-top-color:#334766}
 body.night-mode .action-btn{background:#111c31;border-color:#405472;color:#93c5fd}
@@ -258,10 +292,13 @@ body.night-mode .automatic-responses-card .secondary-btn:hover{background:#1e315
     body:not(.night-mode) .response-card h3{color:#f1f5f9}
     body:not(.night-mode) .response-meta{color:#dbe3eb}
     body:not(.night-mode) .response-meta code{background:#283542;color:#e2e8f0}
-    body:not(.night-mode) .response-match-context{border-color:#705d32;background:#383324;color:#e2e8f0}
-    body:not(.night-mode) .response-match-context>strong{color:#f8fafc}
     body:not(.night-mode) .response-match-examples>span{border-color:#786236;background:#403722;color:#facc15}
-    body:not(.night-mode) .response-match-context p{color:#cbd5df}
+    body:not(.night-mode) .response-triggers-modal{background:#283542;border-color:#526373;color:#f8fafc}
+    body:not(.night-mode) .response-triggers-modal-head{border-bottom-color:#455767}
+    body:not(.night-mode) .response-triggers-modal-head h2{color:#f8fafc}
+    body:not(.night-mode) .response-triggers-modal-head p,
+    body:not(.night-mode) .response-triggers-modal-body p{color:#dbe3eb}
+    body:not(.night-mode) .response-triggers-modal .modal-close{color:#e2e8f0}
     body:not(.night-mode) .response-copy{color:#e2e8f0}
     body:not(.night-mode) .response-card-actions{border-top-color:#526373}
     body:not(.night-mode) .action-btn{background:#283542;border-color:#526373;color:#bfdbfe}
@@ -277,7 +314,7 @@ body.night-mode .automatic-responses-card .secondary-btn:hover{background:#1e315
     body:not(.night-mode) .automatic-responses-card .secondary-btn{background:#283542;color:#e2e8f0;border-color:#526373}
     body:not(.night-mode) .automatic-responses-card .secondary-btn:hover{background:#3b4d5e}
 }
-@media(max-width:700px){.automatic-response-list{grid-template-columns:1fr}.automatic-response-filters{display:grid;grid-template-columns:1fr 1fr}.automatic-response-filters label,.automatic-response-filters .input{min-width:0}.automatic-response-filters .secondary-btn{align-self:end}.automatic-response-pagination{align-items:flex-start;flex-direction:column}.automatic-response-pagination nav{width:100%;justify-content:flex-start}.response-card-head{flex-direction:column}.response-card-actions{justify-content:stretch;flex-wrap:wrap}.action-btn{flex:1}.automatic-response-form{grid-template-columns:1fr}.automatic-response-form .wide{grid-column:auto}}
+@media(max-width:700px){.automatic-response-list{grid-template-columns:1fr}.automatic-responses-card .card-title{align-items:flex-start;gap:12px;flex-wrap:wrap}.automatic-response-header-actions{flex-wrap:wrap;justify-content:flex-start}.automatic-response-filters{display:grid;grid-template-columns:1fr 1fr}.automatic-response-filters label,.automatic-response-filters .input{min-width:0}.automatic-response-filters .secondary-btn{align-self:end}.automatic-response-pagination{align-items:flex-start;flex-direction:column}.automatic-response-pagination nav{width:100%;justify-content:flex-start}.response-card-head{flex-direction:column}.response-card-actions{justify-content:stretch;flex-wrap:wrap}.response-card-actions .action-btn{flex:1}.automatic-response-form{grid-template-columns:1fr}.automatic-response-form .wide{grid-column:auto}}
 </style>
 <script>
 document.addEventListener('automatic-response-open',function(){
@@ -291,5 +328,6 @@ document.addEventListener('automatic-response-saved',function(){
 document.addEventListener('click',function(event){
     var modal=document.getElementById('automaticResponseModal');
     if(modal?.open&&event.target===modal)modal.close();
+    if(event.target instanceof HTMLDialogElement&&event.target.classList.contains('response-triggers-modal')&&event.target.open)event.target.close();
 });
 </script>

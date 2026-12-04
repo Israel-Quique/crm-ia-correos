@@ -1,4 +1,4 @@
-@extends('layouts.crm', ['title' => 'Campañas '.(($scope ?? 'internacional') === 'nacional' ? 'nacionales' : 'internacionales')])
+@extends('layouts.crm', ['title' => 'Campañas'])
 @section('content')
-    @livewire('postal-campaign-registry', ['scope' => $scope ?? 'internacional'])
+    @livewire('postal-campaign-registry', ['scope' => $scope ?? 'all'])
 @endsection

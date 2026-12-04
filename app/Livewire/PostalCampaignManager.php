@@ -7,6 +7,7 @@ use App\Models\PostalCampaign;
 use App\Models\PostalCampaignTemplate;
 use App\Services\WhatsAppTestNumberRegistry;
 use App\Services\PostalApiSyncService;
+use App\Services\PostalEventPresenter;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -33,7 +34,7 @@ class PostalCampaignManager extends Component
         $this->scope = in_array($scope, ['nacional', 'internacional'], true) ? $scope : 'nacional';
         $this->source = $this->scope === 'nacional' ? 'siop' : 'sitra';
         $this->modalMode = $modalMode;
-        $this->from = now()->startOfMonth()->format('Y-m-d');
+        $this->from = ($this->modalMode ? now() : now()->startOfMonth())->format('Y-m-d');
         $this->to = now()->format('Y-m-d');
         if ($this->modalMode) {
             $this->testMode = false;
@@ -42,7 +43,7 @@ class PostalCampaignManager extends Component
 
     public function updating($field): void
     {
-        if (in_array($field, ['source', 'from', 'to', 'limit', 'phoneFilter', 'testMode', 'originDepartment', 'destinationDepartment'], true)) {
+        if (in_array($field, ['scope', 'source', 'from', 'to', 'limit', 'phoneFilter', 'testMode', 'originDepartment', 'destinationDepartment'], true)) {
             $this->resetPackageCache();
             $this->resetPage();
         }
@@ -50,8 +51,18 @@ class PostalCampaignManager extends Component
 
     public function updated($property): void
     {
-        if (! $this->modalMode || ! in_array($property, ['from', 'to', 'eventFilter', 'testMode', 'limit', 'originDepartment', 'destinationDepartment'], true)) {
+        if (! $this->modalMode || ! in_array($property, ['scope', 'from', 'to', 'eventFilter', 'testMode', 'limit', 'originDepartment', 'destinationDepartment'], true)) {
             return;
+        }
+
+        if ($property === 'scope') {
+            $this->source = $this->scope === 'nacional' ? 'siop' : 'sitra';
+            $this->from = now()->format('Y-m-d');
+            $this->to = now()->format('Y-m-d');
+            $this->selectedEvents = [];
+            $this->eventFilter = '';
+            $this->originDepartment = '';
+            $this->destinationDepartment = '';
         }
 
         if ($property === 'limit') {
@@ -151,7 +162,7 @@ class PostalCampaignManager extends Component
         };
     }
 
-    public function clearFilters(): void { $this->selectedEvents=[]; $this->eventFilter=''; $this->phoneFilter='all'; $this->originDepartment=''; $this->destinationDepartment=''; $this->from=now()->startOfMonth()->format('Y-m-d'); $this->to=now()->format('Y-m-d'); $this->limit=50; $this->filtersApplied=false; $this->cdsSyncNotice=null; $this->resetPackageCache(); $this->resetPage(); }
+    public function clearFilters(): void { $this->selectedEvents=[]; $this->eventFilter=''; $this->phoneFilter='all'; $this->originDepartment=''; $this->destinationDepartment=''; $this->from=($this->modalMode ? now() : now()->startOfMonth())->format('Y-m-d'); $this->to=now()->format('Y-m-d'); $this->limit=50; $this->filtersApplied=false; $this->cdsSyncNotice=null; $this->resetPackageCache(); $this->resetPage(); }
     public function syncNow(PostalApiSyncService $sync): void
     {
         try {
@@ -577,7 +588,8 @@ class PostalCampaignManager extends Component
         $statusText = trim($currentText.' '.$latestText);
         $code = (string) ($latest?->source_event ?? '');
 
-        if ($this->isPickupReady($statusText) || ($this->scope === 'nacional' && $code === '312')) {
+        $pickupEventCodes = app(PostalEventPresenter::class)->ventanillaEventCodes($this->scope);
+        if ($this->isPickupReady($statusText) || in_array($code, $pickupEventCodes, true)) {
             return 'Ventanilla para recojo';
         }
 

@@ -135,16 +135,18 @@ class PostalCampaignCreationTest extends TestCase
         $this->assertStringContainsString('Estado actual: Envío recibido en aduana.', $message->message);
     }
 
-    public function test_national_campaign_page_shows_registry_and_moves_creation_into_a_modal(): void
+    public function test_campaign_page_unifies_scopes_and_moves_creation_into_a_modal(): void
     {
         $this->actingAs(User::factory()->create());
 
         $this->get(route('postal-campaigns.national'))
-            ->assertRedirect(route('postal-campaigns.national.registry'));
+            ->assertRedirect(route('postal-campaigns'));
+        $this->get(route('postal-campaigns.international.registry'))
+            ->assertRedirect(route('postal-campaigns'));
 
-        $this->get(route('postal-campaigns.national.registry'))
+        $this->get(route('postal-campaigns'))
             ->assertOk()
-            ->assertSee('Campañas nacionales')
+            ->assertSee('Gestión unificada de campañas nacionales e internacionales.')
             ->assertSee('Total de registros')
             ->assertSee('Completados')
             ->assertSee('En preparación')
@@ -153,19 +155,22 @@ class PostalCampaignCreationTest extends TestCase
             ->assertSee('Crear campaña')
             ->assertSee('registryCreateCampaign')
             ->assertDontSee('Filtrar paquetes')
-            ->assertSee('href="'.route('postal-campaigns.national.registry').'"', false)
             ->assertDontSee('Registro de campañas');
 
-        Livewire::test(\App\Livewire\PostalCampaignRegistry::class, ['scope' => 'nacional'])
+        Livewire::test(\App\Livewire\PostalCampaignRegistry::class, ['scope' => 'all'])
             ->call('openCreateCampaign')
             ->assertSet('showCreateCampaign', true)
-            ->assertSee('Nueva campaña nacional')
+            ->assertSee('Nueva campaña')
             ->assertSee('Cargando paquetes y filtros');
 
         Livewire::test(PostalCampaignManager::class, [
             'scope' => 'nacional',
             'modalMode' => true,
         ])
+            ->assertSet('from', now()->format('Y-m-d'))
+            ->assertSet('to', now()->format('Y-m-d'))
+            ->assertSee('Ámbito del envío')
+            ->assertSee('value="internacional"', false)
             ->assertDontSee('Aplicar filtros')
             ->assertDontSee('Limpiar filtros')
             ->assertSee('Departamento')
@@ -175,30 +180,73 @@ class PostalCampaignCreationTest extends TestCase
             ->assertDontSee('wire:model.live="originDepartment"', false);
     }
 
-    public function test_national_and_international_registry_pages_are_the_primary_campaign_links(): void
+    public function test_national_and_international_campaign_urls_redirect_to_the_same_registry(): void
     {
         $this->actingAs(User::factory()->create());
 
         foreach ([
-            [
-                'legacy' => 'postal-campaigns.national',
-                'registry' => 'postal-campaigns.national.registry',
-                'heading' => 'Campañas nacionales',
-            ],
-            [
-                'legacy' => 'postal-campaigns.international',
-                'registry' => 'postal-campaigns.international.registry',
-                'heading' => 'Campañas internacionales',
-            ],
-        ] as $campaignRoutes) {
-            $this->get(route($campaignRoutes['legacy']))
-                ->assertRedirect(route($campaignRoutes['registry']));
-
-            $this->get(route($campaignRoutes['registry']))
-                ->assertOk()
-                ->assertSee($campaignRoutes['heading'])
-                ->assertSee('href="'.route($campaignRoutes['registry']).'"', false);
+            'postal-campaigns.national',
+            'postal-campaigns.national.registry',
+            'postal-campaigns.international',
+            'postal-campaigns.international.registry',
+        ] as $routeName) {
+            $this->get(route($routeName))
+                ->assertRedirect(route('postal-campaigns'));
         }
+    }
+
+    public function test_sidebar_has_one_campaigns_link_and_hides_scope_specific_template_links(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->get(route('postal-campaigns'))
+            ->assertOk()
+            ->assertSee('href="'.route('postal-campaigns').'"', false)
+            ->assertSee('<em>Campañas</em>', false)
+            ->assertDontSee('Campañas nacionales')
+            ->assertDontSee('Campañas internacionales')
+            ->assertDontSee('Mensajes predeterminados nacionales')
+            ->assertDontSee('Mensajes predeterminados internacionales');
+    }
+
+    public function test_unified_campaign_registry_shows_national_and_international_campaigns(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+
+        foreach (['nacional', 'internacional'] as $scope) {
+            PostalCampaign::create([
+                'user_id' => $user->id,
+                'name' => 'Campaña '.$scope,
+                'filters' => ['scope' => $scope],
+                'events' => [],
+                'template' => 'Mensaje de prueba',
+                'status' => 'prepared',
+                'total' => 1,
+                'pending' => 1,
+            ]);
+        }
+
+        Livewire::test(\App\Livewire\PostalCampaignRegistry::class, ['scope' => 'all'])
+            ->assertSee('Campaña nacional')
+            ->assertSee('Campaña internacional');
+    }
+
+    public function test_campaign_modal_scope_selector_switches_source_and_resets_dates_to_today(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        Livewire::test(PostalCampaignManager::class, [
+            'scope' => 'nacional',
+            'modalMode' => true,
+        ])
+            ->assertSet('source', 'siop')
+            ->set('from', now()->subDays(10)->toDateString())
+            ->set('scope', 'internacional')
+            ->assertSet('source', 'sitra')
+            ->assertSet('from', now()->toDateString())
+            ->assertSet('to', now()->toDateString())
+            ->assertSee('Eventos internacionales');
     }
 
     public function test_modal_campaign_creation_uses_current_filters_and_notifies_registry(): void
@@ -552,6 +600,8 @@ class PostalCampaignCreationTest extends TestCase
             'modalMode' => true,
         ])
             ->set('testMode', false)
+            ->set('from', now()->subDays(7)->toDateString())
+            ->set('to', now()->toDateString())
             ->assertSee('Todos (3)')
             ->assertSee('Camino (2)')
             ->set('from', now()->subDays(3)->toDateString())
@@ -559,7 +609,7 @@ class PostalCampaignCreationTest extends TestCase
             ->assertSee('Camino (1)')
             ->set('eventFilter', 'En Camino')
             ->assertSet('limit', 1)
-            ->assertSee('1 paquetes en En Camino para el rango seleccionado');
+            ->assertSee('1 paquetes en Camino para el rango seleccionado');
     }
 
     public function test_campaign_department_filters_apply_origin_and_destination_together(): void
@@ -596,6 +646,8 @@ class PostalCampaignCreationTest extends TestCase
             'modalMode' => true,
         ])
             ->set('testMode', false)
+            ->set('from', now()->subDays(7)->toDateString())
+            ->set('to', now()->toDateString())
             ->assertSet('availablePackageCount', 4)
             ->set('originDepartment', 'La Paz')
             ->assertSet('availablePackageCount', 2)
@@ -649,6 +701,8 @@ class PostalCampaignCreationTest extends TestCase
             'scope' => 'internacional',
             'modalMode' => true,
         ])
+            ->set('from', now()->subDays(7)->toDateString())
+            ->set('to', now()->toDateString())
             ->assertSee('Eventos internacionales')
             ->assertDontSee('Eventos nacionales')
             ->assertSee('Cartero (3)')
@@ -670,6 +724,35 @@ class PostalCampaignCreationTest extends TestCase
             $includedTrackings,
             $campaign->messages()->with('package')->get()->pluck('package.tracking_number')->all(),
         );
+    }
+
+    public function test_international_modal_shows_ventanilla_for_pickup_event_code(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $package = PostalPackage::create([
+            'source' => 'sitra',
+            'scope' => 'internacional',
+            'external_id' => 'international-pickup-code',
+            'tracking_number' => 'RR123456799',
+            'phone' => '+59179991009',
+            'recipient' => 'Destinatario internacional',
+            'current_event' => 'Entrada a oficina de destino',
+            'updated_at_api' => now(),
+        ]);
+        $package->events()->create([
+            'source_event' => '32',
+            'event_name' => 'Entrada a oficina de destino',
+            'event_at' => now(),
+        ]);
+
+        Livewire::test(PostalCampaignManager::class, [
+            'scope' => 'internacional',
+            'modalMode' => true,
+        ])
+            ->assertSee('Todos (1)')
+            ->assertSee('Ventanilla (1)')
+            ->assertDontSee('Última milla (1)');
     }
 
     public function test_date_filter_finds_national_and_international_packages_with_phone_in_payload(): void

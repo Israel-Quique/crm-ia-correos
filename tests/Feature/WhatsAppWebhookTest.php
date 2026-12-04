@@ -940,7 +940,7 @@ class WhatsAppWebhookTest extends TestCase
         $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.delayed', 'Hola'))
             ->assertOk();
 
-        $availableAt = DB::table('jobs')->where('queue', 'default')->value('available_at');
+        $availableAt = DB::table('jobs')->where('queue', 'whatsapp-incoming')->value('available_at');
 
         $this->assertNotNull($availableAt);
         $this->assertGreaterThanOrEqual($before + 60, (int) $availableAt);

@@ -77,6 +77,10 @@ class PostalCampaignClassificationTest extends TestCase
             $manager->classifyPackage($this->packageWithEvent('other', 'Disponible en oficina de entrega')),
         );
         $this->assertSame(
+            'Ventanilla para recojo',
+            $manager->classifyPackage($this->packageWithEvent('32', 'Entrada a oficina de destino')),
+        );
+        $this->assertSame(
             'Última milla',
             $manager->classifyPackage($this->packageWithEvent('36', 'En distribución')),
         );
@@ -97,7 +101,7 @@ class PostalCampaignClassificationTest extends TestCase
         );
         $this->assertSame(
             'Distribución nacional',
-            $manager->classifyPackage($this->packageWithEvent('32', 'Entrada a oficina de destino')),
+            $manager->classifyPackage($this->packageWithEvent('14', 'Entrada a oficina de destino')),
         );
     }
 
