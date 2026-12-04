@@ -46,10 +46,11 @@
             <a class="nav-item {{ request()->routeIs('postal-campaigns*')?'active':'' }}" href="{{ route('postal-campaigns') }}">
                 <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em>
             </a>
-            <details class="nav-group" data-compact="OP" {{ request()->routeIs('tariffs','tracking.*')?'open':'' }}>
+            <details class="nav-group" data-compact="OP" {{ request()->routeIs('tariffs','tracking.*','postal-claims')?'open':'' }}>
                 <summary class="nav-label">OPERACIONES POSTALES</summary>
                 <a class="nav-item {{ request()->routeIs('tariffs')?'active':'' }}" href="{{ route('tariffs') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chart"></use></svg></span><em>Delivery Express · Tarifas</em></a>
                 <a class="nav-item {{ request()->routeIs('tracking.*')?'active':'' }}" href="{{ route('tracking.national') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-route"></use></svg></span><em>Rastreo postal</em></a>
+                <a class="nav-item {{ request()->routeIs('postal-claims')?'active':'' }}" href="{{ route('postal-claims') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-list"></use></svg></span><em>Reclamos postales</em></a>
             </details>
             <details class="nav-group" data-compact="AU" {{ request()->routeIs('automatic-responses','automation')?'open':'' }}>
                 <summary class="nav-label">AUTOMATIZACIÓN</summary>
