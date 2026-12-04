@@ -23,7 +23,7 @@ class AutomaticDecisionTrees extends Component
     private const MAX_SIMULATOR_INPUT = 2000;
     private const MAX_SIMULATOR_MESSAGES = 24;
     private const MAX_SIMULATOR_CONTEXT_TEXT = 500;
-    private const ALLOWED_SIMULATOR_NODES = ['root', 'quote_scope', 'quote_service', 'quote_origin', 'quote_destination', 'quote_weight', 'quote_oversize', 'quote_mode', 'quote_dimensions', 'quote_terminal', 'tracking_number', 'tracking_scope', 'tracking_terminal'];
+    private const ALLOWED_SIMULATOR_NODES = ['root', 'quote_scope', 'quote_service', 'quote_origin', 'quote_destination', 'quote_weight', 'quote_oversize', 'quote_mode', 'quote_dimensions', 'quote_terminal', 'tracking_number', 'tracking_scope', 'tracking_terminal', 'claim_category', 'claim_tracking', 'claim_description', 'claim_terminal'];
     private const FLOWS = [
         'quote' => [
             'setting' => 'automatic_decision_flow_quote',
@@ -75,6 +75,18 @@ class AutomaticDecisionTrees extends Component
         $intent = in_array($response?->type, ['quote', 'tracking'], true)
             ? $response->type
             : app(WhatsAppDecisionTreeService::class)->detectIntent($message);
+
+        if ($intent === 'claim') {
+            $this->simulatorContext = ['flow' => 'claim'];
+            $this->simulatorMessages[] = [
+                'speaker' => 'bot',
+                'node' => 'DECISION NODE · MOTIVO DEL RECLAMO',
+                'text' => 'Entiendo tu preocupación. ¿Qué ocurrió: demora, daño, pérdida, faltante, entrega incorrecta u otro problema?',
+            ];
+            $this->setSimulatorNode('claim_category', 'DECISION NODE · MOTIVO DEL RECLAMO');
+            $this->simulatorPlaceholder = 'Ejemplo: mi paquete llegó dañado...';
+            return true;
+        }
 
         if ($response?->type === 'event' && Str::lower($response->key) === 'saludo' && $intent === null) {
             $this->setSimulatorNode('root', 'ROOT NODE · SALUDO Y BIENVENIDA');
@@ -582,6 +594,47 @@ class AutomaticDecisionTrees extends Component
                     ? 'Escribe el país de destino...'
                     : 'Escribe la ciudad de origen...';
 
+                return;
+
+            case 'claim_category':
+                $category = $this->claimCategoryForSimulator($value);
+                if ($category === null) {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · MOTIVO DEL RECLAMO', 'text' => 'Indica si es demora, daño, pérdida, faltante, entrega incorrecta u otro problema.'];
+                    return;
+                }
+                $this->simulatorContext['category'] = $category;
+                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => '¿Cuál es el número completo de guía? Si no lo tienes, responde «sin guía».'];
+                $this->setSimulatorNode('claim_tracking', 'DECISION NODE · GUÍA DEL RECLAMO');
+                $this->simulatorPlaceholder = 'Ejemplo: NA123456789 o sin guía';
+                return;
+
+            case 'claim_tracking':
+                $tracking = app(PostalTrackingNumberParser::class)->extract($value);
+                if ($tracking !== null) $this->simulatorContext['tracking_number'] = $tracking;
+                elseif (preg_match('/\b(sin|no tengo|no cuento)\b/u', $normalized) !== 1) {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => 'No reconocí la guía. Envíala completa o responde «sin guía».'];
+                    return;
+                }
+                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · DESCRIPCIÓN DEL CASO', 'text' => 'Cuéntame qué pasó, desde cuándo ocurre y qué solución necesitas.'];
+                $this->setSimulatorNode('claim_description', 'DECISION NODE · DESCRIPCIÓN DEL CASO');
+                $this->simulatorPlaceholder = 'Ejemplo: figura entregado, pero nunca lo recibí...';
+                return;
+
+            case 'claim_description':
+                if (mb_strlen(trim($value)) < 8) {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · DESCRIPCIÓN DEL CASO', 'text' => 'Necesito más detalle para que el reclamo pueda investigarse correctamente.'];
+                    return;
+                }
+                $this->simulatorContext['description'] = trim($value);
+                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'TERMINAL NODE · RECLAMO REGISTRADO', 'text' => 'Caso documentado: motivo, guía y descripción recopilados. En producción se registra el reclamo y se deriva a un asesor para seguimiento y resolución.'];
+                $this->setSimulatorNode('claim_terminal', 'TERMINAL NODE · RECLAMO REGISTRADO');
+                $this->simulatorPlaceholder = 'Escribe otra consulta o reinicia...';
+                return;
+
+            case 'claim_terminal':
+                if (preg_match('/\b(inicio|reiniciar|menu)\b/u', $normalized) === 1) { $this->resetSimulator(); return; }
+                if ($this->startSimulatorFlowFromTrigger($value)) return;
+                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'TERMINAL NODE · RECLAMO REGISTRADO', 'text' => 'El reclamo ya está documentado. Escribe «inicio» para comenzar otra consulta.'];
                 return;
 
             case 'quote_international':
@@ -1257,6 +1310,20 @@ class AutomaticDecisionTrees extends Component
     private function normalizeSimulatorText(string $text): string
     {
         return app(DecisionTreeInputNormalizer::class)->normalize($text);
+    }
+
+    private function claimCategoryForSimulator(string $message): ?string
+    {
+        $text = $this->normalizeSimulatorText($message);
+        return match (true) {
+            preg_match('/\b(danad|roto|abiert|averi|expoliad)\w*/u', $text) === 1 => 'damage',
+            preg_match('/\b(perdid|extravi|no lleg|nunca lleg|desaparec)\w*/u', $text) === 1 => 'loss',
+            preg_match('/\b(faltant|incomplet|falt[ao])\w*/u', $text) === 1 => 'missing',
+            preg_match('/\b(entregad[oa].*(?:no|otra)|direccion incorrecta|recibio otra)\b/u', $text) === 1 => 'wrong_delivery',
+            preg_match('/\b(demor|retras|tard|esperando|meses|dias sin)\w*/u', $text) === 1 => 'delay',
+            preg_match('/\b(reclamo|queja|inconform|problema con|denuncia)\w*/u', $text) === 1 => 'other',
+            default => null,
+        };
     }
 
     private function simulatorRouteFromText(string $text): ?array

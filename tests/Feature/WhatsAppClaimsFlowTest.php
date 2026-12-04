@@ -7,6 +7,8 @@ use App\Models\WhatsAppConversationSetting;
 use App\Models\WhatsAppDecisionTreeSession;
 use App\Services\WhatsAppDecisionTreeService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
+use App\Livewire\AutomaticDecisionTrees;
 use Tests\TestCase;
 
 class WhatsAppClaimsFlowTest extends TestCase
@@ -40,5 +42,20 @@ class WhatsAppClaimsFlowTest extends TestCase
 
         $this->assertSame('claim', $service->detectIntent('El paquete llegó roto y abierto'));
         $this->assertSame('claim', $service->detectIntent('Mi envío figura entregado pero no lo recibí'));
+    }
+
+    public function test_decision_tree_simulator_exposes_the_claim_branch_and_steps(): void
+    {
+        Livewire::test(AutomaticDecisionTrees::class)
+            ->set('simulatorInput', 'Quiero hacer un reclamo porque mi paquete llegó dañado')
+            ->call('sendSimulatorMessage')
+            ->assertSet('simulatorNode', 'claim_category')
+            ->assertSee('RAMA DE RECLAMOS')
+            ->set('simulatorInput', 'llegó roto')
+            ->call('sendSimulatorMessage')
+            ->assertSet('simulatorNode', 'claim_tracking')
+            ->set('simulatorInput', 'sin guía')
+            ->call('sendSimulatorMessage')
+            ->assertSet('simulatorNode', 'claim_description');
     }
 }

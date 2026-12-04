@@ -91,6 +91,13 @@
                             </div>
                             <p class="decision-tree-map-note">La respuesta depende del último evento disponible para la guía.</p>
                         </article>
+                        <article class="decision-tree-map-flow claim-flow {{ ($simulatorContext['flow'] ?? null) === 'claim' ? 'is-current-flow' : '' }}">
+                            <header><span class="flow-index">C</span><div><small>RAMA DE RECLAMOS</small><strong>Reportar un problema</strong></div><span class="flow-status">ACTIVO</span></header>
+                            <div class="map-node decision-node {{ in_array($simulatorNode, ['claim_category', 'claim_tracking', 'claim_description'], true) ? 'is-current' : '' }}"><small>DECISION NODE</small><strong>¿Qué pasó y por qué deseas reclamar?</strong></div>
+                            <div class="map-node-connector" aria-hidden="true"></div>
+                            <div class="claim-case-branches"><div class="map-node terminal-node {{ ($simulatorContext['category'] ?? '') === 'delay' ? 'is-current' : '' }}"><small>CASO</small><strong>Demora</strong></div><div class="map-node terminal-node {{ in_array($simulatorContext['category'] ?? '', ['damage', 'loss', 'missing', 'wrong_delivery'], true) ? 'is-current' : '' }}"><small>CASO</small><strong>Daño · pérdida · faltante · entrega incorrecta</strong></div></div>
+                            <div class="map-node terminal-node map-terminal-summary {{ $simulatorNode === 'claim_terminal' ? 'is-current' : '' }}"><small>TERMINAL NODE · SEGUIMIENTO</small><strong>Motivo · guía · descripción · derivación y solución</strong></div>
+                        </article>
                     </div>
                 </div>
             </div>
@@ -213,11 +220,12 @@
 .decision-tree-map-fork{position:relative;width:68%;height:24px;margin:0 auto}
 .decision-tree-map-fork:before{position:absolute;top:0;right:0;left:0;border-top:2px solid #71818b;content:""}
 .decision-tree-map-fork:after{position:absolute;top:-45px;left:50%;height:45px;border-left:2px solid #71818b;content:""}
-.decision-tree-map-branches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.decision-tree-map-branches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
 .decision-tree-map-flow{position:relative;min-width:0;padding:15px 13px 16px;border:1px solid #3b4b57;border-radius:14px;background:#1c2933;transition:border-color .2s,opacity .2s}
 .decision-tree-map-flow:before{position:absolute;top:-25px;left:50%;height:24px;border-left:2px solid #71818b;content:""}
 .decision-tree-map-flow.quote-flow{--node-color:var(--studio-orange);--node-rgb:230,187,85}
 .decision-tree-map-flow.tracking-flow{--node-color:var(--studio-blue);--node-rgb:131,182,223}
+.decision-tree-map-flow.claim-flow{--node-color:#76c7ae;--node-rgb:118,199,174}
 .decision-tree-map-flow.is-paused{opacity:.62}
 .decision-tree-map-flow.is-current-flow{border-color:rgba(var(--node-rgb),.95);box-shadow:0 0 0 2px rgba(var(--node-rgb),.17),0 0 28px rgba(var(--node-rgb),.2);opacity:1}
 .decision-tree-map-flow.is-current-flow:before,.decision-tree-map-flow.is-current-flow .map-node-connector{border-left-color:var(--node-color);box-shadow:0 0 8px rgba(var(--node-rgb),.55)}
@@ -245,6 +253,8 @@
 .tracking-result-branches:before{position:absolute;top:0;left:25%;right:25%;border-top:1px solid #71818b;content:""}
 .tracking-result-branches:after{position:absolute;top:-1px;left:50%;height:18px;border-left:1px solid #71818b;content:""}
 .tracking-result-branches .map-node{min-height:94px}
+.claim-case-branches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:18px 0 8px}
+.claim-case-branches .map-node{min-height:94px}
 .decision-tree-map-note{margin:10px 0 0;color:var(--studio-muted);font-size:11px;text-align:center}
 .decision-tree-simulator{display:flex;flex-direction:column}
 .simulator-header{display:flex;min-height:66px;align-items:center;gap:11px;padding:13px 16px;border-bottom:1px solid #3b4b57;background:#202d37}
@@ -287,7 +297,7 @@
     .decision-tree-legend span{font-size:9px}
     .decision-tree-map-scroll{padding:0 10px}
     .decision-tree-map-canvas{min-width:650px;padding:16px}
-    .decision-tree-map-branches{gap:12px}
+    .decision-tree-map-branches{grid-template-columns:1fr;gap:12px}
     .decision-tree-map-flow{padding:12px 9px}
     .decision-tree-map-flow>header strong{font-size:12px}
     .flow-status{font-size:7px}
