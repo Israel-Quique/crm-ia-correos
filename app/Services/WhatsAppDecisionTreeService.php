@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AutomaticResponse;
+use App\Models\PostalClaim;
 use App\Models\PostalPackage;
 use App\Models\WhatsAppConversationSetting;
 use App\Models\WhatsAppDecisionTreeSession;
@@ -59,6 +60,10 @@ class WhatsAppDecisionTreeService
             $session = null;
         }
 
+        if (!$session && $this->intent($message, $matchedResponse) === 'claim') {
+            return $this->startClaim($phone, $message);
+        }
+
         if ($this->isHumanHandoffRequest($message)) {
             return $this->handoffToHuman($phone);
         }
@@ -71,6 +76,10 @@ class WhatsAppDecisionTreeService
 
         // La solicitud de explicación tiene prioridad sobre saludos y sobre
         // la detección de intención del paso actual de la cotización.
+        if ($session && $session->flow_key === 'claim') {
+            return $this->continueClaim($session, $message);
+        }
+
         if ($session
             && $this->isQuoteChoiceQuestion($message)
             && $session->step !== 'quote_mode') {
@@ -114,8 +123,12 @@ class WhatsAppDecisionTreeService
             return $this->startMenu($phone);
         }
 
-        if ($intent === null || ! $this->flowEnabled($intent)) {
+        if ($intent === null || ($intent !== 'claim' && ! $this->flowEnabled($intent))) {
             return null;
+        }
+
+        if ($intent === 'claim') {
+            return $this->startClaim($phone, $message);
         }
 
         return $intent === 'quote'
@@ -131,6 +144,10 @@ class WhatsAppDecisionTreeService
     private function intent(string $message, ?AutomaticResponse $response): ?string
     {
         $normalized = $this->normalizeText($message);
+
+        if ($this->claimCategory($message) !== null) {
+            return 'claim';
+        }
 
         $hasPackageDetails = preg_match('/\b(detall\w*|informaci[oó]n|datos|nombre|consulta\w*|averiguar|saber|estado|ubicaci[oó]n|rastreo|rastrear|seguimiento)\b/u', $normalized) === 1
             && preg_match('/\b(paquet\w*|env[ií]o|gu[ií]a)\b/u', $normalized) === 1;
@@ -281,6 +298,7 @@ class WhatsAppDecisionTreeService
         return match ($session->flow_key) {
             'quote' => $this->continueQuote($session, $message),
             'tracking' => $this->continueTracking($session, $message),
+            'claim' => $this->continueClaim($session, $message),
             default => $this->menuMessage(),
         };
     }
@@ -635,6 +653,80 @@ class WhatsAppDecisionTreeService
         return $response?->type === 'tracking' && trim($response->template) !== ''
             ? trim($response->template)
             : '📦 Envíame el número completo de guía del paquete y consultaré su último estado.';
+    }
+
+    private function startClaim(string $phone, string $message): string
+    {
+        $category = $this->claimCategory($message);
+        $tracking = $this->trackingNumber($message);
+        $context = array_filter(['category' => $category, 'tracking_number' => $tracking], fn ($value) => $value !== null);
+        $step = $category === null ? 'claim_category' : ($tracking === null ? 'claim_tracking' : 'claim_description');
+        $this->saveSession($phone, 'claim', $step, $context);
+
+        return match ($step) {
+            'claim_category' => "Entiendo tu preocupación. ¿Qué ocurrió con el paquete?\n1. Demora\n2. Paquete dañado o abierto\n3. Pérdida o no recibido\n4. Faltante\n5. Entrega incorrecta\n6. Otro",
+            'claim_tracking' => '¿Cuál es el número completo de guía? Si no lo tienes, responde «sin guía».',
+            default => 'Descríbeme brevemente lo ocurrido para registrar el reclamo y darle seguimiento.',
+        };
+    }
+
+    private function continueClaim(WhatsAppDecisionTreeSession $session, string $message): string
+    {
+        $context = $session->context ?? [];
+        if ($session->step === 'claim_category') {
+            $category = $this->claimCategory($message);
+            if ($category === null) return 'Indica una opción: demora, daño, pérdida, faltante, entrega incorrecta u otro.';
+            $context['category'] = $category;
+            $this->saveSession($session->phone, 'claim', 'claim_tracking', $context);
+            return '¿Cuál es el número completo de guía? Si no lo tienes, responde «sin guía».';
+        }
+        if ($session->step === 'claim_tracking') {
+            $tracking = $this->trackingNumber($message);
+            if ($tracking === null && !preg_match('/\b(sin|no tengo|no cuento)\b/u', $this->normalizeText($message))) {
+                return 'No reconocí la guía. Envíala completa o responde «sin guía» para continuar.';
+            }
+            if ($tracking !== null) $context['tracking_number'] = $tracking;
+            $this->saveSession($session->phone, 'claim', 'claim_description', $context);
+            return 'Descríbeme brevemente lo ocurrido: por ejemplo, desde cuándo esperas, si llegó dañado o si figura entregado y no lo recibiste.';
+        }
+
+        $description = trim($message);
+        if (mb_strlen($description) < 8) return 'Necesito un poco más de detalle para registrar correctamente el reclamo.';
+        $claim = PostalClaim::create([
+            'claim_number' => $this->nextClaimNumber(),
+            'customer_name' => 'Cliente WhatsApp',
+            'customer_phone' => $session->phone,
+            'tracking_number' => $context['tracking_number'] ?? null,
+            'postal_package_id' => isset($context['tracking_number']) ? PostalPackage::whereRaw('upper(trim(tracking_number)) = ?', [$context['tracking_number']])->value('id') : null,
+            'category' => $context['category'] ?? 'other',
+            'priority' => in_array($context['category'] ?? '', ['loss', 'missing', 'wrong_delivery'], true) ? 'high' : 'normal',
+            'status' => 'open',
+            'description' => $description,
+        ]);
+        $session->delete();
+        WhatsAppConversationSetting::query()->updateOrCreate(['phone' => $session->phone], ['mode' => 'manual']);
+        return "Registré tu reclamo {$claim->claim_number}. Un asesor revisará el caso y continuará el seguimiento. Conserva tu número de guía y cualquier comprobante del envío.";
+    }
+
+    private function claimCategory(string $message): ?string
+    {
+        $text = $this->normalizeText($message);
+        return match (true) {
+            preg_match('/\b(danad|roto|abiert|averi|expoliad)\w*/u', $text) === 1 => 'damage',
+            preg_match('/\b(perdid|extravi|no lleg|nunca lleg|desaparec)\w*/u', $text) === 1 => 'loss',
+            preg_match('/\b(faltant|incomplet|falt[ao])\w*/u', $text) === 1 => 'missing',
+            preg_match('/\b(entregad[oa].*(?:no|otra)|direcci[oó]n incorrecta|recibio otra)\b/u', $text) === 1 => 'wrong_delivery',
+            preg_match('/\b(demor|retras|tard|esperando|meses|dias sin)\w*/u', $text) === 1 => 'delay',
+            preg_match('/\b(reclamo|queja|inconform|problema con|denuncia)\w*/u', $text) === 1 => 'other',
+            default => null,
+        };
+    }
+
+    private function nextClaimNumber(): string
+    {
+        do { $number = 'REC-'.now()->format('Ym').'-'.str_pad((string) random_int(1, 99999), 5, '0', STR_PAD_LEFT); }
+        while (PostalClaim::where('claim_number', $number)->exists());
+        return $number;
     }
 
     private function continueTracking(WhatsAppDecisionTreeSession $session, string $message): string
