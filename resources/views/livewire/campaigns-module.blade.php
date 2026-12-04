@@ -9,5 +9,5 @@
             <div class="campaign-empty">Aún no hay campañas creadas.</div>
         @endforelse
     </div>
-    @if($editingCampaignId)<dialog open class="campaign-history-modal edit-campaign-modal"><form wire:submit="saveCampaignEdit"><div class="modal-head"><h2>Editar campaña</h2><button type="button" class="modal-close" wire:click="$set('editingCampaignId', null)">×</button></div><div class="campaign-modal-body"><label>Nombre<input wire:model="editingCampaignName" class="input"></label><button class="primary-btn" type="submit">Guardar cambios</button></div></form></dialog>@endif
+    @if($editingCampaignId)<dialog class="campaign-history-modal edit-campaign-modal" aria-labelledby="editCampaignTitle" x-effect="$wire.editingCampaignId && !$el.open && $el.showModal()" x-on:cancel.prevent="$wire.set('editingCampaignId', null)"><form wire:submit="saveCampaignEdit"><div class="modal-head"><h2 id="editCampaignTitle">Editar campaña</h2><button type="button" class="modal-close" wire:click="$set('editingCampaignId', null)" aria-label="Cerrar">×</button></div><div class="campaign-modal-body"><label>Nombre<input wire:model="editingCampaignName" class="input"></label><button class="primary-btn" type="submit">Guardar cambios</button></div></form></dialog>@endif
 </section>

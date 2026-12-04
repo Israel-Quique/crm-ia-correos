@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\WhatsAppMessage;
 use App\Models\PostalCampaignMessage;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -24,8 +25,8 @@ class WhatsAppCloudApiService
         $templates = [];
         $url = "https://graph.facebook.com/{$this->apiVersion()}/{$businessAccountId}/message_templates";
         $query = [
-                'limit' => 250,
-                'fields' => 'id,name,language,status,category,components,quality_score,previous_quality_score',
+            'limit' => 250,
+            'fields' => 'id,name,language,status,category,components,quality_score,previous_quality_score',
         ];
 
         do {
@@ -39,55 +40,196 @@ class WhatsAppCloudApiService
         return $templates;
     }
 
-    public function createMessageTemplate(string $name, string $language, string $category, string $body, string $header = '', string $footer = '', string $mediaType = 'NONE'): array
+    public function uploadTemplateMedia(string $path, string $mimeType, ?string $fileName = null): string
     {
-        $this->ensureConfigured();
-        $businessAccountId = (string) config('services.whatsapp.business_account_id');
-        if ($businessAccountId === '') {
-            throw new RuntimeException('WhatsApp Cloud API no está configurada: falta business_account_id.');
+        $appId = trim((string) config('services.whatsapp.app_id'));
+        $accessToken = trim((string) config('services.whatsapp.access_token'));
+        $missingConfiguration = [];
+        if ($appId === '') {
+            $missingConfiguration[] = 'WHATSAPP_APP_ID';
+        }
+        if ($accessToken === '') {
+            $missingConfiguration[] = 'WHATSAPP_ACCESS_TOKEN';
+        }
+        if ($missingConfiguration !== []) {
+            throw new RuntimeException(
+                'Falta configurar '.implode(' y ', $missingConfiguration).' en .env para cargar imágenes de plantillas.',
+            );
+        }
+        if (! is_file($path)) {
+            throw new RuntimeException('No se encontró la imagen seleccionada para la plantilla.');
         }
 
+        $mimeType = strtolower(trim($mimeType));
+        if (! in_array($mimeType, ['image/jpeg', 'image/png'], true)) {
+            throw new RuntimeException('Meta solo acepta imágenes JPG o PNG para el encabezado de la plantilla.');
+        }
+
+        $fileLength = filesize($path);
+        if ($fileLength === false || $fileLength === 0 || $fileLength > 5 * 1024 * 1024) {
+            throw new RuntimeException('La imagen está vacía o supera el límite de 5 MB.');
+        }
+
+        $actualMimeType = (new \finfo(FILEINFO_MIME_TYPE))->file($path);
+        if ($actualMimeType !== $mimeType) {
+            throw new RuntimeException('El formato real de la imagen no coincide con el tipo de archivo seleccionado.');
+        }
+
+        $fileName = basename($fileName ?: $path);
+        $apiVersion = $this->apiVersion();
+        $sessionResponse = $this->authenticatedClient()->post(
+            "https://graph.facebook.com/{$apiVersion}/{$appId}/uploads",
+            [
+                'file_name' => $fileName,
+                'file_length' => $fileLength,
+                'file_type' => $mimeType,
+            ],
+        );
+        if ($sessionResponse->failed()) {
+            throw new RuntimeException((string) data_get(
+                $sessionResponse->json(),
+                'error.message',
+                'Meta no pudo iniciar la carga de la imagen.',
+            ));
+        }
+
+        $uploadId = data_get($sessionResponse->json(), 'id');
+        if (
+            ! is_string($uploadId)
+            || trim($uploadId) === ''
+            || strlen($uploadId) > 4096
+            || preg_match('/[\x00-\x20\x7f]/', $uploadId)
+            || str_contains($uploadId, '#')
+        ) {
+            throw new RuntimeException('Meta devolvió un identificador de carga inválido.');
+        }
+
+        $contents = file_get_contents($path);
+        if ($contents === false) {
+            throw new RuntimeException('No se pudo leer la imagen seleccionada.');
+        }
+
+        $uploadResponse = $this->authenticatedClient()
+            ->withHeaders(['file_offset' => '0'])
+            ->withBody($contents, $mimeType)
+            ->post("https://graph.facebook.com/{$apiVersion}/{$uploadId}");
+        if ($uploadResponse->failed()) {
+            $errorResponse = $uploadResponse->json();
+            $metaMessage = (string) data_get($errorResponse, 'error.message', data_get($errorResponse, 'message', ''));
+            if ($metaMessage === '' && is_string(data_get($errorResponse, 'error'))) {
+                $metaMessage = (string) data_get($errorResponse, 'error');
+            }
+            $metaCode = data_get($errorResponse, 'error.code');
+            $metaSubcode = data_get($errorResponse, 'error.error_subcode');
+            $metaType = data_get($errorResponse, 'error.type');
+            $safeMessage = preg_replace('/sessionId=[^\s]+/', 'sessionId=[redacted]', $metaMessage) ?? '';
+            $safeMessage = preg_replace('/\bmac=[^\s]+/', 'mac=[redacted]', $safeMessage) ?? '';
+            if ($accessToken !== '') {
+                $safeMessage = str_replace($accessToken, '[redacted]', $safeMessage);
+            }
+            Log::error('Meta rechazó el contenido de la imagen de la plantilla.', [
+                'status' => $uploadResponse->status(),
+                'code' => $metaCode,
+                'subcode' => $metaSubcode,
+                'type' => $metaType,
+                'message' => $safeMessage,
+                'content_type' => $uploadResponse->header('Content-Type'),
+            ]);
+
+            if (str_starts_with($metaMessage, 'HMAC check failed')) {
+                throw new RuntimeException(
+                    'Meta rechazó la firma de la sesión de carga de la imagen. Se recibió una respuesta HMAC inválida.',
+                );
+            }
+
+            $details = collect([
+                $safeMessage,
+                $metaCode !== null ? 'código '.$metaCode : null,
+                $metaSubcode !== null ? 'subcódigo '.$metaSubcode : null,
+            ])->filter()->implode(', ');
+
+            throw new RuntimeException(
+                $details !== ''
+                    ? 'Meta no pudo recibir la imagen (HTTP '.$uploadResponse->status().'): '.$details.'.'
+                    : 'Meta no pudo recibir la imagen (HTTP '.$uploadResponse->status().').',
+            );
+        }
+
+        $handle = (string) data_get($uploadResponse->json(), 'h', data_get($uploadResponse->json(), 'handle', ''));
+        if ($handle === '') {
+            throw new RuntimeException('Meta no devolvió la referencia de la imagen cargada.');
+        }
+
+        return $handle;
+    }
+
+    public function createMessageTemplate(
+        string $name,
+        string $language,
+        string $category,
+        string $body,
+        ?string $headerValue = null,
+        ?string $footer = null,
+        string $mediaType = 'NONE',
+    ): array {
+        $businessAccountId = trim((string) config('services.whatsapp.business_account_id'));
+        $accessToken = trim((string) config('services.whatsapp.access_token'));
+        if ($businessAccountId === '' || $accessToken === '') {
+            throw new RuntimeException('WhatsApp Cloud API no está configurada: falta business_account_id o access_token.');
+        }
+
+        $mediaType = strtoupper(trim($mediaType));
+        $headerValue = trim((string) $headerValue);
         $components = [];
-        if ($mediaType !== 'NONE') {
-            $format = ['IMAGE' => 'IMAGE', 'VIDEO' => 'VIDEO', 'DOCUMENT' => 'DOCUMENT', 'LOCATION' => 'LOCATION'][$mediaType] ?? 'IMAGE';
-            $headerComponent = ['type' => 'HEADER', 'format' => $format];
-            if ($mediaType !== 'LOCATION' && trim($header) !== '') $headerComponent['example'] = ['header_handle' => [$header]];
-            $components[] = $headerComponent;
-        } elseif (trim($header) !== '') {
-            $components[] = ['type' => 'HEADER', 'format' => 'TEXT', 'text' => trim($header)];
+        if ($mediaType === 'IMAGE') {
+            if ($headerValue === '') {
+                throw new RuntimeException('Meta requiere una imagen cargada para el encabezado de esta plantilla.');
+            }
+            $components[] = [
+                'type' => 'HEADER',
+                'format' => 'IMAGE',
+                'example' => ['header_handle' => [$headerValue]],
+            ];
+        } elseif ($mediaType === 'NONE') {
+            if ($headerValue !== '') {
+                $components[] = [
+                    'type' => 'HEADER',
+                    'format' => 'TEXT',
+                    'text' => $headerValue,
+                ];
+            }
+        } else {
+            throw new RuntimeException('El tipo de contenido multimedia seleccionado no es compatible.');
         }
-        $components[] = ['type' => 'BODY', 'text' => $body];
-        if (trim($footer) !== '') $components[] = ['type' => 'FOOTER', 'text' => trim($footer)];
 
-        return $this->authenticatedClient()
-            ->post("https://graph.facebook.com/{$this->apiVersion()}/{$businessAccountId}/message_templates", [
+        $components[] = ['type' => 'BODY', 'text' => $body];
+        if (trim((string) $footer) !== '') {
+            $components[] = ['type' => 'FOOTER', 'text' => trim((string) $footer)];
+        }
+
+        $response = $this->authenticatedClient()->post(
+            'https://graph.facebook.com/'.$this->apiVersion()."/{$businessAccountId}/message_templates",
+            [
                 'name' => $name,
                 'language' => $language,
                 'category' => $category,
                 'components' => $components,
-            ])
-            ->throw()->json();
-    }
+            ],
+        );
+        if ($response->failed()) {
+            throw new RuntimeException((string) data_get(
+                $response->json(),
+                'error.message',
+                'Meta rechazó la creación de la plantilla.',
+            ));
+        }
 
-    public function uploadTemplateMedia(string $path, string $mimeType): string
-    {
-        $this->ensureConfigured();
-        $appId = (string) config('services.whatsapp.app_id');
-        if ($appId === '') throw new RuntimeException('WhatsApp Cloud API no está configurada: falta app_id.');
-        $size = filesize($path);
-        if (! is_int($size) || $size < 1) throw new RuntimeException('El archivo multimedia está vacío.');
-        $session = $this->authenticatedClient()->post("https://graph.facebook.com/{$this->apiVersion()}/{$appId}/uploads", [
-            'file_length' => $size, 'file_type' => $mimeType, 'file_name' => basename($path),
-        ])->throw()->json();
-        $uploadId = (string) ($session['id'] ?? '');
-        if ($uploadId === '') throw new RuntimeException('Meta no devolvió una sesión de carga multimedia.');
-        $response = $this->authenticatedClient()->withHeaders(['file_offset' => '0'])
-            ->withBody(file_get_contents($path), $mimeType)
-            ->post("https://graph.facebook.com/{$this->apiVersion()}/{$uploadId}")
-            ->throw()->json();
-        $handle = (string) ($response['h'] ?? $response['handle'] ?? '');
-        if ($handle === '') throw new RuntimeException('Meta no devolvió el identificador multimedia.');
-        return $handle;
+        $result = $response->json();
+        if (! is_array($result)) {
+            throw new RuntimeException('Meta devolvió una respuesta inválida al crear la plantilla.');
+        }
+
+        return $result;
     }
 
     public function downloadInboundImage(string $mediaId, string $messageId, string $mediaType = 'image'): array
@@ -142,20 +284,31 @@ class WhatsAppCloudApiService
         return ['path' => $path, 'mime_type' => $mimeType, 'media_type' => $mediaType];
     }
 
-    public function sendText(string $to, string $text, ?bool $testMode = null, ?string $testRecipient = null): array
+    public function sendText(
+        string $to,
+        string $text,
+        ?bool $testMode = null,
+        ?string $testRecipient = null,
+        ?string $contextMessageId = null,
+    ): array
     {
         $this->ensureConfigured();
         $to = preg_replace('/[^0-9]/', '', $to) ?? '';
         if ($to === '') throw new RuntimeException('El número de WhatsApp está vacío o no es válido.');
         $to = $this->resolveRecipient($to, $testMode, $testRecipient);
 
-        $response = $this->client()->retry(3, 1000, throw: false)->post($this->endpoint(), [
+        $payload = [
             'messaging_product' => 'whatsapp',
             'recipient_type' => 'individual',
             'to' => $to,
             'type' => 'text',
             'text' => ['preview_url' => false, 'body' => $text],
-        ]);
+        ];
+        if ($contextMessageId !== null) {
+            $payload['context'] = ['message_id' => $contextMessageId];
+        }
+
+        $response = $this->client()->retry(3, 1000, throw: false)->post($this->endpoint(), $payload);
 
         if ($response->failed()) {
             Log::error('WhatsApp Cloud API rechazó el mensaje', ['status' => $response->status(), 'body' => $response->json()]);
@@ -212,14 +365,22 @@ class WhatsAppCloudApiService
         string $text,
         bool $testMode,
         WhatsAppTestNumberRegistry $testNumbers,
+        ?string $contextMessageId = null,
     ): array {
         $to = preg_replace('/\D+/', '', $to) ?? '';
         if ($to === '') {
             throw new RuntimeException('El número de WhatsApp está vacío o no es válido.');
         }
 
-        if (! $testMode || $testNumbers->contains($to)) {
-            return ['response' => $this->sendText($to, $text, false), 'recipient' => $to];
+        // Un chat que ya recibió un mensaje de WhatsApp es un destinatario
+        // explícito: responderle no debe redirigirse al número de prueba.
+        $isExistingChat = WhatsAppMessage::query()
+            ->where('phone', $to)
+            ->where('direction', 'inbound')
+            ->exists();
+
+        if (! $testMode || $testNumbers->contains($to) || $isExistingChat) {
+            return ['response' => $this->sendText($to, $text, false, null, $contextMessageId), 'recipient' => $to];
         }
 
         $testRecipient = preg_replace(
@@ -232,7 +393,7 @@ class WhatsAppCloudApiService
         }
 
         return [
-            'response' => $this->sendText($testRecipient, $text, false),
+            'response' => $this->sendText($testRecipient, $text, false, null, $contextMessageId),
             'recipient' => $testRecipient,
         ];
     }
@@ -297,9 +458,11 @@ class WhatsAppCloudApiService
         return $this->authenticatedClient()->acceptJson();
     }
 
-    private function authenticatedClient(): PendingRequest
+    private function authenticatedClient(string $authScheme = 'Bearer'): PendingRequest
     {
-        $client = Http::withToken(config('services.whatsapp.access_token'))
+        $client = Http::withHeaders([
+            'Authorization' => $authScheme.' '.trim((string) config('services.whatsapp.access_token')),
+        ])
             ->acceptJson()
             ->timeout((int) config('services.whatsapp.timeout', 20));
         $caBundle = config('services.whatsapp.ca_bundle');

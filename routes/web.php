@@ -6,6 +6,10 @@ use App\Http\Controllers\OllamaController;
 use App\Http\Controllers\WhatsAppWebhookController;
 use App\Http\Controllers\WhatsAppMediaController;
 use Illuminate\Support\Facades\DB;
+use App\Http\Controllers\UserRoleController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\MetaTemplatePreviewController;
+use App\Http\Controllers\AutomaticResponsesExportController;
 
 Route::get('/', fn () => redirect()->route('login'));
 Route::view('/login', 'auth.login')->name('login');
@@ -14,20 +18,24 @@ Route::post('/login', function () {
         'email' => ['required', 'email'],
         'password' => ['required', 'string'],
     ]);
+    $credentials['email'] = strtolower(trim($credentials['email']));
 
-    if (! Auth::attempt($credentials, request()->boolean('remember'))) {
+    if (! Auth::attempt($credentials, false)) {
         return back()->withErrors(['email' => 'Las credenciales no son válidas.'])->withInput();
     }
 
     request()->session()->regenerate();
     return redirect()->route('chat');
 })->name('login.store');
+// Flujo de autenticación principal: mantiene una única sesión y no recuerda credenciales.
+Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+Route::post('/login', [AuthController::class, 'login'])->name('login.store');
 Route::get('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify']);
 Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'receive']);
 // Ruta compatible con la configuración de Meta y con el CRM anterior.
 Route::get('/api/integrations/whatsapp/webhook', [WhatsAppWebhookController::class, 'verify']);
 Route::post('/api/integrations/whatsapp/webhook', [WhatsAppWebhookController::class, 'receive']);
-Route::middleware('auth')->group(function () {
+Route::middleware('local.admin')->group(function () {
     Route::get('/auditoria', function () {
         return view('audit-log-real', [
             'events' => \App\Models\AuditLog::with('user')->latest()->paginate(13),
@@ -126,6 +134,15 @@ Route::middleware('auth')->group(function () {
         request()->session()->regenerateToken();
         return redirect()->route('login');
     })->name('logout');
+    Route::get('/usuarios-roles', [UserRoleController::class, 'index'])->name('users-roles');
+    Route::get('/usuarios', [UserRoleController::class, 'users'])->name('users.index');
+    Route::get('/roles', [UserRoleController::class, 'roles'])->name('roles.index');
+    Route::post('/usuarios', [UserRoleController::class, 'storeUser'])->name('users.store');
+    Route::put('/usuarios/{user}', [UserRoleController::class, 'updateUser'])->name('users.update');
+    Route::delete('/usuarios/{user}', [UserRoleController::class, 'destroyUser'])->name('users.destroy');
+    Route::post('/roles', [UserRoleController::class, 'storeRole'])->name('roles.store');
+    Route::put('/roles/{role}', [UserRoleController::class, 'updateRole'])->name('roles.update');
+    Route::delete('/roles/{role}', [UserRoleController::class, 'destroyRole'])->name('roles.destroy');
     Route::post('/api/assistant/chat', [OllamaController::class, 'chat'])->name('assistant.chat');
     Route::view('/assistant', 'assistant')->name('assistant');
     Route::redirect('/chat-automatizado', '/automatizacion');
@@ -139,6 +156,7 @@ Route::middleware('auth')->group(function () {
     Route::view('/chat', 'chat')->name('chat');
     Route::get('/chat/media/{message}', [WhatsAppMediaController::class, 'show'])->name('whatsapp.media');
     Route::view('/automatizacion', 'automation')->name('automation');
+    Route::get('/respuestas-automaticas/exportar-word', AutomaticResponsesExportController::class)->name('automatic-responses.export');
     Route::view('/respuestas-automaticas', 'automatic-responses')->name('automatic-responses');
     Route::view('/configuraciones', 'settings')->name('settings');
     Route::view('/numeros-prueba', 'test-numbers')->name('whatsapp.test-numbers');
@@ -170,13 +188,16 @@ Route::middleware('auth')->group(function () {
     Route::post('/configuraciones/sincronizacion', function () { DB::table('app_settings')->updateOrInsert(['key'=>'postal_sync_enabled'], ['value'=>request()->boolean('enabled') ? '1' : '0', 'updated_at'=>now()]); return back()->with('syncSettingSaved', 'Estado de sincronización actualizado.'); })->name('settings.sync');
     Route::post('/configuraciones/sincronizar-ahora', function (\App\Services\PostalApiSyncService $sync) { $data = request()->validate(['scope' => ['required', 'in:nacional,internacional'], 'from' => ['required', 'date'], 'to' => ['required', 'date', 'after_or_equal:from'], 'force' => ['sometimes', 'boolean']]); try { $result = $sync->sync($data['scope'], 1, $data['from'], $data['to'], $data['force'] ?? false); if ($result['skipped'] ?? false) return back()->with('syncNowMessage', 'Ya hay datos locales para todos los días del rango; no se consultó nuevamente la API. Activa “Forzar actualización” si necesitas volver a consultar.'); return back()->with('syncNowMessage', 'Sincronización '.($data['scope'] === 'nacional' ? 'nacional' : 'internacional').' completada: '.($result['received'] ?? 0).' paquetes recibidos.'); } catch (\Throwable $e) { report($e); return back()->with('syncNowError', 'No se pudo sincronizar: '.$e->getMessage()); } })->name('settings.sync-now');
     Route::view('/pruebas', 'tests')->name('tests');
-    Route::view('/campanas-postales/internacional/registro', 'postal-campaign-registry')->name('postal-campaigns.international.registry');
-    Route::view('/campanas-postales/nacional/registro', 'postal-campaign-registry', ['scope' => 'nacional'])->name('postal-campaigns.national.registry');
-    Route::redirect('/campanas-postales', '/campanas-postales/nacional/registro')->name('postal-campaigns');
-    Route::redirect('/campanas-postales/nacional', '/campanas-postales/nacional/registro')->name('postal-campaigns.national');
-    Route::redirect('/campanas-postales/internacional', '/campanas-postales/internacional/registro')->name('postal-campaigns.international');
+    Route::view('/campanas-postales', 'postal-campaign-registry', ['scope' => 'all'])->name('postal-campaigns');
+    Route::redirect('/campanas-postales/nacional/registro', '/campanas-postales')->name('postal-campaigns.national.registry');
+    Route::redirect('/campanas-postales/internacional/registro', '/campanas-postales')->name('postal-campaigns.international.registry');
+    Route::redirect('/campanas-postales/nacional', '/campanas-postales')->name('postal-campaigns.national');
+    Route::redirect('/campanas-postales/internacional', '/campanas-postales')->name('postal-campaigns.international');
     Route::view('/mensajes-predeterminados/nacional', 'postal-campaign-templates', ['scope' => 'nacional'])->name('postal-campaign-templates.national');
     Route::view('/mensajes-predeterminados/internacional', 'postal-campaign-templates', ['scope' => 'internacional'])->name('postal-campaign-templates.international');
     Route::redirect('/mensajes-predeterminados', '/mensajes-predeterminados/nacional')->name('postal-campaign-templates');
+    Route::get('/meta-plantillas/{templateId}/imagen', [MetaTemplatePreviewController::class, 'show'])
+        ->where('templateId', '[A-Za-z0-9_-]+')
+        ->name('meta-template-previews.show');
     Route::view('/plantillas-meta', 'meta-message-templates')->name('meta-message-templates');
 });

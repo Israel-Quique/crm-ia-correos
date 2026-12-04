@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Models\PostalCampaign;
 use App\Models\PostalCampaignMessage;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppConversationSetting;
@@ -24,6 +25,10 @@ class Chat extends Component
     public bool $showContactProfile = false;
     public ?TemporaryUploadedFile $attachment = null;
     public string $conversationMode = 'automatic';
+    public ?int $editingMessageId = null;
+    public string $editingMessageText = '';
+    public ?int $replyToMessageId = null;
+    public string $replyToMessageText = '';
 
     public function mount(): void
     {
@@ -31,6 +36,14 @@ class Chat extends Component
         if ($campaignMessageId !== null) {
             abort_unless(filter_var($campaignMessageId, FILTER_VALIDATE_INT) !== false, 404);
             $this->selectCampaignMessage((int) $campaignMessageId);
+            return;
+        }
+
+        $requestedPhone = request()->query('phone');
+        if ($requestedPhone !== null) {
+            $phone = (string) $requestedPhone;
+            abort_unless(WhatsAppMessage::query()->where('phone', $phone)->exists(), 404);
+            $this->selectPersonal($phone);
             return;
         }
 
@@ -43,6 +56,8 @@ class Chat extends Component
 
     public function selectPersonal(string $phone): void
     {
+        $this->cancelMessageEdit();
+        $this->cancelReply();
         $this->selectedPhone = $phone;
         $this->selectedCampaignMessageId = null;
         $this->tab = 'personal';
@@ -100,6 +115,120 @@ class Chat extends Component
         $this->showContactProfile = false;
     }
 
+    public function beginEditMessage(int $id): void
+    {
+        $chatMessage = $this->findPersonalMessage($id);
+        abort_unless($chatMessage->direction === 'outbound' && $chatMessage->message_type === 'text', 403);
+
+        $this->cancelReply();
+        $this->editingMessageId = $chatMessage->id;
+        $this->editingMessageText = (string) $chatMessage->message;
+    }
+
+    public function saveMessageEdit(): void
+    {
+        $this->validate(['editingMessageText' => ['required', 'string', 'max:4096']]);
+
+        $chatMessage = $this->findPersonalMessage((int) $this->editingMessageId);
+        abort_unless($chatMessage->direction === 'outbound' && $chatMessage->message_type === 'text', 403);
+
+        $chatMessage->update(['message' => trim($this->editingMessageText)]);
+        $this->cancelMessageEdit();
+    }
+
+    public function cancelMessageEdit(): void
+    {
+        $this->editingMessageId = null;
+        $this->editingMessageText = '';
+        $this->resetValidation('editingMessageText');
+    }
+
+    public function deleteMessage(int $id): void
+    {
+        $chatMessage = $this->findPersonalMessage($id);
+        $mediaPath = (string) data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path', '');
+        $chatMessage->delete();
+
+        if (str_starts_with($mediaPath, 'whatsapp-media/')) {
+            Storage::disk('local')->delete($mediaPath);
+        }
+
+        if ($this->editingMessageId === $id) {
+            $this->cancelMessageEdit();
+        }
+        if ($this->replyToMessageId === $id) {
+            $this->cancelReply();
+        }
+    }
+
+    public function deleteCampaignMessage(int $id): void
+    {
+        abort_unless($this->selectedPhone, 404);
+        $campaignId = PostalCampaignMessage::query()
+            ->whereKey($id)
+            ->where('phone', $this->selectedPhone)
+            ->value('postal_campaign_id');
+        abort_unless($campaignId, 404);
+
+        DB::transaction(function () use ($id, $campaignId): void {
+            $campaign = PostalCampaign::withTrashed()
+                ->whereKey($campaignId)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $campaignMessage = PostalCampaignMessage::query()
+                ->whereKey($id)
+                ->where('postal_campaign_id', $campaignId)
+                ->where('phone', $this->selectedPhone)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_unless($campaign->status !== 'sending' && $campaignMessage->status !== 'sending', 409, 'No se puede eliminar un mensaje mientras la campaña se está enviando.');
+
+            $updates = ['total' => max(0, $campaign->total - 1)];
+            if ($campaignMessage->status === 'pending') {
+                $updates['pending'] = max(0, $campaign->pending - 1);
+            } elseif (in_array($campaignMessage->status, ['sent', 'delivered', 'read', 'replied'], true)) {
+                $updates['sent'] = max(0, $campaign->sent - 1);
+            } elseif ($campaignMessage->status === 'failed') {
+                $updates['failed'] = max(0, $campaign->failed - 1);
+            }
+
+            $campaignMessage->delete();
+            $campaign->update($updates);
+        });
+
+        if ($this->selectedCampaignMessageId === $id) {
+            $this->selectedCampaignMessageId = null;
+        }
+    }
+
+    public function replyToMessage(int $id): void
+    {
+        $chatMessage = $this->findPersonalMessage($id);
+        abort_unless($chatMessage->provider_message_id, 422, 'No se puede responder en el hilo: falta el identificador de WhatsApp.');
+
+        $this->cancelMessageEdit();
+        $this->replyToMessageId = $chatMessage->id;
+        $this->replyToMessageText = (string) ($chatMessage->message ?: '['.$this->messageTypeLabel($chatMessage->message_type).']');
+        $this->editingMessageId = null;
+    }
+
+    public function cancelReply(): void
+    {
+        $this->replyToMessageId = null;
+        $this->replyToMessageText = '';
+    }
+
+    private function findPersonalMessage(int $id): WhatsAppMessage
+    {
+        abort_unless($this->selectedPhone, 404);
+
+        return WhatsAppMessage::query()
+            ->whereKey($id)
+            ->where('phone', $this->selectedPhone)
+            ->firstOrFail();
+    }
+
     public function clearChat(): void
     {
         if (! $this->selectedPhone) {
@@ -119,12 +248,16 @@ class Chat extends Component
 
         $this->selectedPhone = null;
         $this->selectedCampaignMessageId = null;
+        $this->cancelMessageEdit();
+        $this->cancelReply();
         $this->showContactProfile = false;
         session()->flash('chatCleared', 'Se limpió el historial de esta conversación.');
     }
 
     public function selectCampaign(): void
     {
+        $this->cancelMessageEdit();
+        $this->cancelReply();
         $this->tab = 'campaigns';
         $this->selectedPhone = null;
         $this->selectedCampaignMessageId = null;
@@ -133,6 +266,8 @@ class Chat extends Component
 
     public function selectPersonalTab(): void
     {
+        $this->cancelMessageEdit();
+        $this->cancelReply();
         $this->tab = 'personal';
         $this->selectedCampaignMessageId = null;
         $this->showContactProfile = false;
@@ -140,6 +275,8 @@ class Chat extends Component
 
     public function selectCampaignMessage(int $id): void
     {
+        $this->cancelMessageEdit();
+        $this->cancelReply();
         $campaignMessage = PostalCampaignMessage::findOrFail($id);
         $this->selectedCampaignMessageId = $campaignMessage->id;
         $this->selectedPhone = $campaignMessage->phone;
@@ -163,6 +300,9 @@ class Chat extends Component
             DB::table('app_settings')->where('key', 'test_mode')->value('value') ?? '1',
             FILTER_VALIDATE_BOOLEAN,
         );
+        $replyTo = $this->replyToMessageId
+            ? $this->findPersonalMessage($this->replyToMessageId)
+            : null;
 
         try {
             $delivery = $whatsapp->sendChatText(
@@ -170,6 +310,7 @@ class Chat extends Component
                 $text,
                 $testMode,
                 app(WhatsAppTestNumberRegistry::class),
+                $replyTo?->provider_message_id,
             );
             WhatsAppMessage::create([
                 'provider_message_id' => data_get($delivery['response'], 'messages.0.id'),
@@ -180,6 +321,7 @@ class Chat extends Component
             ]);
             \App\Models\AuditLog::create(['user_id'=>auth()->id(),'action'=>'Mensaje enviado manualmente','category'=>'mensajes','description'=>'Mensaje manual enviado a '.$delivery['recipient'],'ip_address'=>request()->ip()]);
             $this->message = '';
+            $this->cancelReply();
         } catch (\Throwable $exception) {
             report($exception);
             $this->addError('message', $exception->getMessage());
@@ -245,6 +387,10 @@ class Chat extends Component
             ->map(fn ($messages) => $messages->count());
         $personalInboundMessageCount = $personalMessages->where('direction', 'inbound')->count();
         $filteredPersonalMessages = $personalMessages->filter($matchesPhoneSearch)->values();
+        $filteredPersonalThreads = $filteredPersonalMessages
+            ->groupBy('phone')
+            ->sortByDesc(fn ($messages) => $messages
+                ->max(fn ($message) => $message->received_at?->getTimestamp() ?? 0));
         $selectedCampaignMessage = $this->selectedCampaignMessageId
             ? PostalCampaignMessage::with(['campaign', 'package'])->find($this->selectedCampaignMessageId)
             : null;
@@ -331,6 +477,7 @@ class Chat extends Component
             'phoneSearchDigits' => $phoneSearchDigits,
             'personalMessages' => $personalMessages,
             'filteredPersonalMessages' => $filteredPersonalMessages,
+            'filteredPersonalThreads' => $filteredPersonalThreads,
             'unreadCounts' => $unreadCounts,
             'selectedContactMessages' => $selectedContactMessages,
             'selectedCampaignMessage' => $selectedCampaignMessage,

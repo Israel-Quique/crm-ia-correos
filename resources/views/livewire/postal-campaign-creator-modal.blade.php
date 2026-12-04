@@ -41,6 +41,14 @@
                 @endforeach
             </div>
             <div class="filter-grid">
+                @if($modalMode)
+                    <label>Ámbito del envío
+                        <select wire:model.live="scope" class="input">
+                            <option value="nacional">Nacional</option>
+                            <option value="internacional">Internacional</option>
+                        </select>
+                    </label>
+                @endif
                 <label>Desde<input wire:model.live="from" type="date" class="input"></label>
                 <label>Hasta<input wire:model.live="to" type="date" class="input"></label>
                 <label>Departamento<select wire:model.live="destinationDepartment" class="input"><option value="">Todos los departamentos</option>@foreach($this->departments() as $department)<option value="{{ $department }}">{{ $department }}</option>@endforeach</select></label>

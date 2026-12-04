@@ -18,7 +18,7 @@ class PostalCampaignRegistry extends Component
 {
     use WithPagination;
 
-    public string $scope = 'internacional';
+    public string $scope = 'all';
     public string $campaignSearch = '';
     public string $campaignStatus = '';
     public string $campaignPeriodFrom = '';
@@ -33,9 +33,9 @@ class PostalCampaignRegistry extends Component
     public string $infoSearch = '';
     public string $infoStatus = 'all';
 
-    public function mount(string $scope = 'internacional'): void
+    public function mount(string $scope = 'all'): void
     {
-        $this->scope = $scope;
+        $this->scope = in_array($scope, ['all', 'nacional', 'internacional'], true) ? $scope : 'all';
     }
 
     public function openCreateCampaign(): void
@@ -73,19 +73,7 @@ class PostalCampaignRegistry extends Component
 
     private function campaignQuery(): Builder
     {
-        $query = PostalCampaign::query()
-            // Las campañas creadas antes de guardar `filters.scope` solo tienen
-            // el origen de datos. Mantenerlas visibles evita perder el histórico.
-            ->where(function (Builder $scopeQuery): void {
-                $scopeQuery
-                    ->whereJsonContains('filters->scope', $this->scope)
-                    ->orWhere('filters->source', $this->scope === 'nacional' ? 'siop' : 'sitra')
-                    // Campañas aún más antiguas no guardaban ni scope ni source;
-                    // su ámbito se puede determinar por los paquetes asociados.
-                    ->orWhereHas('messages.package', function (Builder $packageQuery): void {
-                        $packageQuery->where('source', $this->scope === 'nacional' ? 'siop' : 'sitra');
-                    });
-            });
+        $query = $this->applyCampaignScope(PostalCampaign::query());
 
         if (trim($this->campaignSearch) !== '') {
             $query->whereLike('name', '%'.trim($this->campaignSearch).'%');
@@ -109,6 +97,15 @@ class PostalCampaignRegistry extends Component
 
         if ($this->campaignCreatedTo !== '') {
             $query->whereDate('created_at', '<=', $this->campaignCreatedTo);
+        }
+
+        return $query;
+    }
+
+    private function applyCampaignScope(Builder $query): Builder
+    {
+        if ($this->scope !== 'all') {
+            $query->whereJsonContains('filters->scope', $this->scope);
         }
 
         return $query;
@@ -161,11 +158,11 @@ class PostalCampaignRegistry extends Component
             return null;
         }
 
-        return PostalCampaign::query()
+        $query = PostalCampaign::query()
             ->withTrashed()
-            ->whereKey($this->infoCampaignId)
-            ->whereJsonContains('filters->scope', $this->scope)
-            ->first();
+            ->whereKey($this->infoCampaignId);
+
+        return $this->applyCampaignScope($query)->first();
     }
 
     public function getInfoMessagesProperty(): LengthAwarePaginator
@@ -293,11 +290,10 @@ class PostalCampaignRegistry extends Component
 
     public function openCampaignInfo(int $id): void
     {
-        $this->infoCampaignId = PostalCampaign::query()
+        $query = PostalCampaign::query()
             ->withTrashed()
-            ->whereKey($id)
-            ->whereJsonContains('filters->scope', $this->scope)
-            ->value('id');
+            ->whereKey($id);
+        $this->infoCampaignId = $this->applyCampaignScope($query)->value('id');
 
         abort_if($this->infoCampaignId === null, 404);
         $this->infoPage = 1;
@@ -320,7 +316,7 @@ class PostalCampaignRegistry extends Component
     {
         $message = PostalCampaignMessage::query()
             ->whereKey($id)
-            ->whereHas('campaign', fn ($query) => $query->whereJsonContains('filters->scope', $this->scope))
+            ->whereHas('campaign', fn ($query) => $this->applyCampaignScope($query))
             ->firstOrFail();
 
         return $this->redirect(route('chat', ['campaign_message' => $message->id]));
@@ -368,15 +364,15 @@ class PostalCampaignRegistry extends Component
 
     public function getMessagesProperty()
     {
-        return PostalCampaignMessage::with(['campaign', 'package'])->whereHas('campaign', fn ($query) => $query->whereJsonContains('filters->scope', $this->scope))->latest()->get();
+        return PostalCampaignMessage::with(['campaign', 'package'])
+            ->whereHas('campaign', fn ($query) => $this->applyCampaignScope($query))
+            ->latest()
+            ->get();
     }
 
     public function sendCampaign(int $id): void
     {
-        $campaign = PostalCampaign::query()
-            ->whereKey($id)
-            ->whereJsonContains('filters->scope', $this->scope)
-            ->firstOrFail();
+        $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
 
         if ($campaign->status === 'sending') {
             $this->campaignError = 'Esta campaña ya se está enviando.';
@@ -396,7 +392,7 @@ class PostalCampaignRegistry extends Component
 
     public function pauseCampaign(int $id): void
     {
-        $campaign = PostalCampaign::query()->whereKey($id)->whereJsonContains('filters->scope', $this->scope)->firstOrFail();
+        $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
         if ($campaign->status !== 'sending') {
             $this->campaignError = 'Solo se puede pausar una campaña en proceso.';
             return;
@@ -408,7 +404,7 @@ class PostalCampaignRegistry extends Component
 
     public function resumeCampaign(int $id): void
     {
-        $campaign = PostalCampaign::query()->whereKey($id)->whereJsonContains('filters->scope', $this->scope)->firstOrFail();
+        $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
         if ($campaign->status !== 'paused') {
             $this->campaignError = 'Solo se puede reanudar una campaña pausada.';
             return;
@@ -420,10 +416,7 @@ class PostalCampaignRegistry extends Component
 
     public function retryFailedCampaign(int $id): void
     {
-        $campaign = PostalCampaign::query()
-            ->whereKey($id)
-            ->whereJsonContains('filters->scope', $this->scope)
-            ->firstOrFail();
+        $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
         $failed = $campaign->messages()->where('status', 'failed')->count();
 
         if ($failed === 0) {
@@ -454,8 +447,8 @@ class PostalCampaignRegistry extends Component
 
     public function processNextCampaignMessage(WhatsAppCloudApiService $whatsapp, WhatsAppTestNumberRegistry $testNumbers): void
     {
-        $campaign = PostalCampaign::query()
-            ->whereJsonContains('filters->scope', $this->scope)
+        $campaignQuery = $this->applyCampaignScope(PostalCampaign::query());
+        $campaign = $campaignQuery
             ->where('status', 'sending')
             ->where('pending', '>', 0)
             ->oldest('updated_at')
@@ -550,10 +543,7 @@ class PostalCampaignRegistry extends Component
 
     public function cancelCampaign(int $id): void
     {
-        $campaign = PostalCampaign::query()
-            ->whereKey($id)
-            ->whereJsonContains('filters->scope', $this->scope)
-            ->firstOrFail();
+        $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
 
         if (! in_array($campaign->status, ['prepared', 'partial', 'sending', 'paused'], true) || $campaign->pending < 1) {
             $this->campaignError = 'Esta campaña no tiene envíos pendientes que se puedan cancelar.';

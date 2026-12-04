@@ -1,0 +1,303 @@
+.app-shell .sidebar-nav > .nav-item {
+    margin: 4px 0 10px !important;
+}
+
+.app-shell .sidebar-nav > .nav-item.active {
+    background: #304858 !important;
+    border-color: #405e70 !important;
+    color: #f2bd4b !important;
+    box-shadow: inset 3px 0 #e5ad3f;
+}
+
+.app-shell .sidebar-nav > .nav-item.active > span {
+    background: #e5ad3f !important;
+    color: #17232f !important;
+}
+
+.app-shell .sidebar .nav-group > summary.nav-label {
+    min-height: 38px;
+    transition: background .16s ease, color .16s ease;
+}
+
+.app-shell .sidebar .nav-group > summary.nav-label:hover,
+.app-shell .sidebar .nav-group > summary.nav-label:focus-visible {
+    background: #20313e;
+    color: #f1f4f6 !important;
+    outline: none;
+}
+
+.app-shell .sidebar .nav-group[open] > summary.nav-label {
+    background: #1b2b37;
+}
+
+.app-shell .sidebar .nav-item:focus-visible {
+    outline: 2px solid #e5ad3f;
+    outline-offset: 2px;
+}
+
+.app-shell .sidebar .nav-item em {
+    line-height: 1.35;
+}
+
+.app-shell dialog[open],
+.app-shell [role="dialog"][aria-modal="true"]:not(.image-preview-modal) {
+    max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 28px);
+    max-height: calc(100dvh - 28px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 16px;
+}
+
+.app-shell dialog[open] .modal-head,
+.app-shell dialog[open] .ur-modal-heading {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+}
+
+.app-shell dialog.ur-modal {
+    width: min(680px, calc(100vw - 28px));
+    margin: auto;
+    padding: 0;
+}
+
+.app-shell .edit-campaign-modal {
+    width: min(480px, calc(100vw - 28px));
+    max-height: calc(100vh - 28px);
+    max-height: calc(100dvh - 28px);
+    margin: auto;
+    padding: 0;
+}
+
+.app-shell .edit-campaign-modal .modal-head {
+    align-items: center;
+    padding: 18px 20px;
+    border-bottom: 1px solid #3a5061;
+}
+
+.app-shell .edit-campaign-modal .campaign-modal-body {
+    display: grid;
+    gap: 16px;
+    padding: 20px;
+}
+
+.app-shell .edit-campaign-modal .campaign-modal-body label {
+    display: grid;
+    gap: 7px;
+}
+
+.app-shell .edit-campaign-modal .campaign-modal-body .primary-btn {
+    justify-self: start;
+    margin: 0;
+}
+
+.app-shell .mt-preview .mt-whatsapp {
+    border-color: #d7d2c9;
+    background: #eeeae2;
+}
+
+.app-shell .mt-preview .mt-whatsapp > small {
+    color: #43515a;
+    font-weight: 700;
+    letter-spacing: .04em;
+}
+
+.app-shell .mt-preview .mt-whatsapp .mt-wa-message {
+    width: 100%;
+    padding: 14px;
+    border-color: #dfe3e6;
+    border-radius: 11px;
+    background: #fff;
+    color: #25313a;
+    box-shadow: 0 2px 6px rgba(20, 32, 42, .08);
+}
+
+.app-shell .mt-preview .mt-wa-image-placeholder {
+    box-sizing: border-box;
+    display: grid;
+    width: calc(100% + 28px);
+    min-height: 156px;
+    justify-items: center;
+    align-content: center;
+    gap: 6px;
+    margin: -14px -14px 2px;
+    padding: 16px;
+    border: 0;
+    border-radius: 10px 10px 0 0;
+    background: linear-gradient(135deg, #dce5e4, #edf0e9 55%, #d7e1df);
+    color: #53636b;
+    text-align: center;
+}
+
+.app-shell .mt-preview .mt-wa-image-placeholder > span {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    border: 1px solid #9eadae;
+    border-radius: 10px;
+    color: #637779;
+    font-size: 22px;
+}
+
+.app-shell .mt-preview .mt-wa-image-placeholder > strong {
+    color: #35464d;
+    font-size: 12px;
+}
+
+.app-shell .mt-preview .mt-wa-image-placeholder > small {
+    margin: 0;
+    color: #6b797e;
+    font-size: 10px;
+}
+
+.app-shell .mt-preview .mt-wa-image {
+    display: block;
+    width: calc(100% + 28px);
+    max-height: 220px;
+    margin: -14px -14px 2px;
+    border-radius: 10px 10px 0 0;
+    object-fit: cover;
+}
+
+.app-shell .mt-preview .mt-wa-message > span {
+    color: #25313a;
+    line-height: 1.5;
+}
+
+.app-shell .mt-preview .mt-wa-message .mt-wa-header {
+    color: #25313a;
+}
+
+.app-shell .mt-preview .mt-wa-message .mt-wa-footer {
+    color: #718087 !important;
+}
+
+.app-shell .mt-preview .mt-wa-message > time {
+    margin: 0;
+    color: #829096;
+    font-size: 10px;
+}
+
+.app-shell .mt-preview .mt-wa-buttons {
+    display: grid;
+    gap: 7px;
+    margin-top: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.app-shell .mt-preview .mt-wa-buttons > span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 10px 12px;
+    border: 1px solid #d5dcdf;
+    border-radius: 8px;
+    background: #fff;
+    color: #008069;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+}
+
+.app-shell .mt-preview .mt-wa-buttons > span::before {
+    content: '↗';
+    font-size: 14px;
+}
+
+.app-shell .mt-screen {
+    width: min(1440px, 100%);
+    padding-right: clamp(16px, 2.4vw, 36px);
+    padding-left: clamp(16px, 2.4vw, 36px);
+}
+
+@media (min-width: 721px) and (max-width: 900px) {
+    .app-shell .sidebar.sidebar {
+        width: 232px !important;
+        padding-right: 12px !important;
+        padding-left: 12px !important;
+    }
+
+    .app-shell .sidebar.sidebar .brand {
+        justify-content: flex-start;
+        padding-right: 8px !important;
+        padding-left: 8px !important;
+    }
+
+    .app-shell .sidebar.sidebar .brand span:last-child,
+    .app-shell .sidebar.sidebar .nav-group > summary.nav-label,
+    .app-shell .sidebar.sidebar .nav-item em {
+        display: flex !important;
+    }
+
+    .app-shell .sidebar.sidebar .nav-item {
+        justify-content: flex-start !important;
+        padding-right: 10px !important;
+        padding-left: 10px !important;
+    }
+}
+
+@media (max-width: 700px) {
+    .app-shell .sidebar.sidebar .nav-group > summary.nav-label {
+        display: flex !important;
+        justify-content: center;
+        padding: 7px 0 !important;
+        font-size: 0 !important;
+    }
+
+    .app-shell .sidebar.sidebar .nav-group > summary.nav-label::before {
+        margin-right: 0;
+    }
+
+    .app-shell .sidebar.sidebar .nav-group > summary.nav-label::after {
+        display: none;
+    }
+
+    .app-shell .mt-screen {
+        padding-right: 12px;
+        padding-left: 12px;
+    }
+
+}
+
+.app-shell .sidebar .nav-item[data-sidebar-icon] > span::before {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.app-shell .sidebar .nav-item[data-sidebar-icon="dashboard"] > span::before {
+    content: "⌂";
+}
+
+.app-shell .sidebar .nav-item[data-sidebar-icon="meta"] > span::before {
+    content: "MT";
+    font-size: 9px;
+}
+
+.app-shell .sidebar-bottom .nav-item[data-sidebar-icon="logout"] > span::before {
+    content: "↪";
+}
+
+.app-shell .sidebar .nav-group:nth-of-type(7) .nav-item:nth-of-type(3) > span::before {
+    content: "▤";
+}
+
+@media (max-width: 560px) {
+    .app-shell .ur-modal .ur-form {
+        gap: 12px;
+        padding: 20px;
+    }
+
+    .app-shell .ur-modal .permission-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .app-shell .ur-modal .ur-actions {
+        flex-wrap: wrap;
+    }
+}

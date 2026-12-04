@@ -1,22 +1,5 @@
 import './bootstrap';
-
-const sidebarNav = document.querySelector('.sidebar-nav');
-if (sidebarNav && !sidebarNav.querySelector('[data-dashboard-link]')) {
-    const dashboardLink = document.createElement('a');
-    dashboardLink.className = `nav-item${window.location.pathname === '/dashboard' ? ' active' : ''}`;
-    dashboardLink.href = '/dashboard';
-    dashboardLink.dataset.dashboardLink = 'true';
-    dashboardLink.innerHTML = '<span>⌂</span><em>Panel principal</em>';
-    sidebarNav.prepend(dashboardLink);
-}
-if (sidebarNav && !sidebarNav.querySelector('[data-audit-link]')) {
-    const auditLink = document.createElement('a');
-    auditLink.className = `nav-item${window.location.pathname === '/auditoria' ? ' active' : ''}`;
-    auditLink.href = '/auditoria';
-    auditLink.dataset.auditLink = 'true';
-    auditLink.innerHTML = '<span>☷</span><em>Historial y auditoría</em>';
-    sidebarNav.append(auditLink);
-}
+import '../css/sidebar-professional.css';
 
 document.querySelectorAll('.sidebar-nav .nav-group').forEach((group) => {
     group.addEventListener('toggle', () => {
@@ -26,6 +9,13 @@ document.querySelectorAll('.sidebar-nav .nav-group').forEach((group) => {
             });
         }
     });
+});
+
+document.querySelectorAll('.sidebar .nav-item').forEach((item) => {
+    const label = item.querySelector('em');
+    if (label && !item.hasAttribute('title')) {
+        item.title = label.textContent.trim();
+    }
 });
 
 const dashboardStyles = `
