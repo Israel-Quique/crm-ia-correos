@@ -81,7 +81,7 @@
     <td class="registry-actions">
         <div class="registry-action-group" x-on:click.stop x-on:keydown.stop>
             @if($campaign->pending > 0 && in_array($campaign->status, ['prepared', 'partial'], true))
-                <button type="button" class="primary-btn registry-send-btn" wire:click="sendCampaign({{ $campaign->id }})" wire:confirm="¿Enviar los {{ $campaign->pending }} mensajes pendientes de esta campaña?" wire:loading.attr="disabled">▶ Enviar</button>
+                <button type="button" class="primary-btn registry-send-btn" wire:click="sendCampaign({{ $campaign->id }})" wire:confirm="¿Enviar los {{ $campaign->pending }} mensajes pendientes de esta campaña?" wire:loading.attr="disabled">▶ Enviar pendientes</button>
             @endif
             @if($campaign->status === 'sending')
                 <button type="button" class="secondary-btn registry-pause-btn" wire:click="pauseCampaign({{ $campaign->id }})" wire:loading.attr="disabled">Ⅱ Pausar</button>
@@ -89,7 +89,7 @@
                 <button type="button" class="primary-btn" wire:click="resumeCampaign({{ $campaign->id }})" wire:loading.attr="disabled">▶ Reanudar</button>
             @endif
             @if($campaign->pending > 0 && in_array($campaign->status, ['prepared', 'partial', 'sending', 'paused'], true))
-                <button type="button" class="secondary-btn registry-cancel-btn" wire:click="cancelCampaign({{ $campaign->id }})" wire:confirm="¿Cancelar los envíos pendientes de esta campaña? Un mensaje que ya esté siendo enviado podría terminar; los mensajes ya enviados se conservarán." wire:loading.attr="disabled">⊗ Cancelar</button>
+                <button type="button" class="secondary-btn registry-cancel-btn" wire:click="cancelCampaign({{ $campaign->id }})" wire:confirm="¿Cancelar los envíos pendientes de esta campaña? Un mensaje que ya esté siendo enviado podría terminar; los mensajes ya enviados se conservarán." wire:loading.attr="disabled">⊗ Cancelar envíos</button>
             @endif
             @if($campaign->failed > 0)
                 <button type="button" class="secondary-btn" wire:click="retryFailedCampaign({{ $campaign->id }})" wire:confirm="¿Reintentar {{ $campaign->failed }} mensaje(s) fallido(s)? Los mensajes ya enviados no se repetirán." wire:loading.attr="disabled">Reintentar fallidos</button>
