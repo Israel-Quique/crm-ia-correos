@@ -1,4 +1,104 @@
 <?php
+
 namespace App\Livewire;
-use App\Models\PostalClaim; use App\Models\PostalPackage; use Illuminate\Support\Facades\Auth; use Livewire\Component; use Livewire\WithPagination;
-class PostalClaims extends Component { use WithPagination; public string $search='', $statusFilter='', $categoryFilter=''; public bool $modalOpen=false; public ?int $editingId=null; public string $customer_name='', $customer_phone='', $customer_email='', $tracking_number='', $category='delay', $priority='normal', $status='open', $description='', $resolution=''; protected function rules():array{return ['customer_name'=>'required|string|max:150','customer_phone'=>'nullable|string|max:40','customer_email'=>'nullable|email|max:150','tracking_number'=>'nullable|string|max:50','category'=>'required|in:delay,damage,loss,missing,wrong_delivery,other','priority'=>'required|in:low,normal,high,urgent','status'=>'required|in:open,in_progress,resolved,closed','description'=>'required|string|max:5000','resolution'=>'nullable|string|max:5000'];} public function updated($p):void{if(in_array($p,['search','statusFilter','categoryFilter'],true))$this->resetPage();} public function openCreate():void{$this->resetForm();$this->modalOpen=true;} public function edit(int $id):void{$c=PostalClaim::findOrFail($id);$this->editingId=$id;foreach(['customer_name','customer_phone','customer_email','tracking_number','category','priority','status','description','resolution'] as $f)$this->{$f}=(string)($c->{$f}??'');$this->modalOpen=true;} public function save():void{$d=$this->validate();$d['postal_package_id']=$d['tracking_number']?PostalPackage::where('tracking_number',$d['tracking_number'])->value('id'):null;$d['assigned_to']=Auth::id();$d['resolved_at']=in_array($d['status'],['resolved','closed'],true)?now():null;if($this->editingId)PostalClaim::findOrFail($this->editingId)->update($d);else{$d['claim_number']='REC-'.now()->format('Ym').'-'.str_pad((string)(PostalClaim::max('id')+1),5,'0',STR_PAD_LEFT);PostalClaim::create($d);}$this->modalOpen=false;$this->resetForm();session()->flash('claimNotice','Reclamo guardado correctamente.');} public function resetForm():void{$this->reset(['editingId','customer_name','customer_phone','customer_email','tracking_number','description','resolution']);$this->category='delay';$this->priority='normal';$this->status='open';} public function render(){$claims=PostalClaim::when($this->search,fn($q)=>$q->where(fn($x)=>$x->whereLike('claim_number','%'.$this->search.'%')->orWhereLike('customer_name','%'.$this->search.'%')->orWhereLike('tracking_number','%'.$this->search.'%')))->when($this->statusFilter,fn($q)=>$q->where('status',$this->statusFilter))->when($this->categoryFilter,fn($q)=>$q->where('category',$this->categoryFilter))->latest()->paginate(12);return view('livewire.postal-claims',compact('claims'));}}
+
+use App\Models\PostalClaim;
+use App\Models\PostalPackage;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Livewire\Component;
+use Livewire\WithPagination;
+
+class PostalClaims extends Component
+{
+    use WithPagination;
+
+    public string $search = '', $statusFilter = '', $categoryFilter = '';
+    public bool $modalOpen = false;
+    public ?int $editingId = null;
+    public string $customer_name = '', $customer_phone = '', $customer_email = '', $tracking_number = '';
+    public string $category = 'delay', $priority = 'normal', $status = 'open', $description = '', $resolution = '';
+
+    protected function rules(): array
+    {
+        return [
+            'customer_name' => ['required', 'string', 'max:150'],
+            'customer_phone' => ['nullable', 'string', 'max:40'],
+            'customer_email' => ['nullable', 'email', 'max:150'],
+            'tracking_number' => ['nullable', 'string', 'max:50'],
+            'category' => ['required', Rule::in(['delay', 'damage', 'loss', 'missing', 'wrong_delivery', 'other'])],
+            'priority' => ['required', Rule::in(['low', 'normal', 'high', 'urgent'])],
+            'status' => ['required', Rule::in(['open', 'in_progress', 'resolved', 'closed'])],
+            'description' => ['required', 'string', 'max:5000'],
+            'resolution' => [Rule::requiredIf(fn (): bool => in_array($this->status, ['resolved', 'closed'], true)), 'nullable', 'string', 'max:5000'],
+        ];
+    }
+
+    public function updated($property): void
+    {
+        if (in_array($property, ['search', 'statusFilter', 'categoryFilter'], true)) $this->resetPage();
+    }
+
+    public function openCreate(): void { $this->resetForm(); $this->modalOpen = true; }
+
+    public function edit(int $id): void
+    {
+        $claim = PostalClaim::findOrFail($id);
+        $this->editingId = $claim->id;
+        foreach (['customer_name', 'customer_phone', 'customer_email', 'tracking_number', 'category', 'priority', 'status', 'description', 'resolution'] as $field) $this->{$field} = (string) ($claim->{$field} ?? '');
+        $this->resetValidation();
+        $this->modalOpen = true;
+    }
+
+    public function save(): void
+    {
+        $this->tracking_number = strtoupper(trim($this->tracking_number));
+        $data = $this->validate();
+        $packageId = null;
+        if ($this->tracking_number !== '') {
+            $packageId = PostalPackage::whereRaw('UPPER(tracking_number) = ?', [$this->tracking_number])->value('id');
+            if ($packageId === null) {
+                $this->addError('tracking_number', 'No existe un paquete registrado con esa guía. Verifica el número o deja el campo vacío.');
+                return;
+            }
+        }
+
+        $data['tracking_number'] = $this->tracking_number !== '' ? $this->tracking_number : null;
+        $data['postal_package_id'] = $packageId;
+        $data['resolved_at'] = in_array($this->status, ['resolved', 'closed'], true) ? now() : null;
+        $data['resolution'] = trim((string) ($data['resolution'] ?? '')) ?: null;
+        DB::transaction(function () use ($data): void {
+            if ($this->editingId) { PostalClaim::findOrFail($this->editingId)->update($data); return; }
+            $data['assigned_to'] = Auth::id();
+            $data['claim_number'] = $this->nextClaimNumber();
+            PostalClaim::create($data);
+        });
+        $this->modalOpen = false;
+        $this->resetForm();
+        session()->flash('claimNotice', 'Reclamo guardado correctamente.');
+    }
+
+    private function nextClaimNumber(): string
+    {
+        do { $number = 'REC-'.now()->format('Ym').'-'.str_pad((string) random_int(1, 99999), 5, '0', STR_PAD_LEFT); }
+        while (PostalClaim::where('claim_number', $number)->exists());
+        return $number;
+    }
+
+    public function resetForm(): void
+    {
+        $this->reset(['editingId', 'customer_name', 'customer_phone', 'customer_email', 'tracking_number', 'description', 'resolution']);
+        $this->category = 'delay'; $this->priority = 'normal'; $this->status = 'open'; $this->resetValidation();
+    }
+
+    public function render()
+    {
+        $claims = PostalClaim::query()
+            ->when($this->search, fn ($query) => $query->where(fn ($search) => $search->whereLike('claim_number', '%'.$this->search.'%')->orWhereLike('customer_name', '%'.$this->search.'%')->orWhereLike('tracking_number', '%'.$this->search.'%')))
+            ->when($this->statusFilter, fn ($query) => $query->where('status', $this->statusFilter))
+            ->when($this->categoryFilter, fn ($query) => $query->where('category', $this->categoryFilter))
+            ->latest()->paginate(12);
+        return view('livewire.postal-claims', compact('claims'));
+    }
+}
