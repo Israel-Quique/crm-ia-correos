@@ -108,19 +108,6 @@
             <span>Mensajes de WhatsApp</span>
             <small>{{ $unreadCount }} sin leer</small>
         </div>
-        @if($openClaims->isNotEmpty())
-            <div class="notification-heading notification-claims-heading"><span>⚠ Reclamos pendientes</span><small>{{ $openClaims->count() }}</small></div>
-            @foreach($openClaims as $claim)
-                <a class="notification-item notification-claim" href="{{ route('chat', ['phone' => $claim->customer_phone]) }}" wire:key="whatsapp-claim-notification-{{ $claim->id }}">
-                    <span class="notification-dot unread" aria-hidden="true"></span>
-                    <span class="notification-copy">
-                        <strong>{{ $claim->claim_number }} · {{ $claim->tracking_number ?: 'Sin guía' }}</strong>
-                        <span>{{ $claim->customer_name }} · {{ $claim->customer_phone ?: 'Sin teléfono' }}</span>
-                        <time>{{ $claim->description }}</time>
-                    </span>
-                </a>
-            @endforeach
-        @endif
         @forelse($recentMessages as $notification)
             <a class="notification-item" href="{{ route('chat', ['phone' => $notification->phone]) }}" wire:key="whatsapp-notification-{{ $notification->id }}">
                 <span class="notification-dot {{ $notification->read_at ? '' : 'unread' }}" aria-hidden="true"></span>
