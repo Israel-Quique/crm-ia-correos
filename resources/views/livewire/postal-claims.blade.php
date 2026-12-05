@@ -1,1 +1,103 @@
-<div class="content operations-page"><div class="welcome"><div><h1>Reclamos postales</h1><p>Registra y da seguimiento a incidencias de paquetes.</p></div><button class="primary-btn" wire:click="openCreate">＋ Nuevo reclamo</button></div>@if(session('claimNotice'))<div class="card">{{ session('claimNotice') }}</div>@endif<section class="card"><div class="tracking-table-filters"><label>Buscar<input class="input" wire:model.live="search" placeholder="N.º, cliente o guía"></label><label>Estado<select class="input" wire:model.live="statusFilter"><option value="">Todos</option><option value="open">Abierto</option><option value="in_progress">En gestión</option><option value="resolved">Resuelto</option><option value="closed">Cerrado</option></select></label><label>Tipo<select class="input" wire:model.live="categoryFilter"><option value="">Todos</option><option value="delay">Demora</option><option value="damage">Paquete dañado</option><option value="loss">Pérdida</option><option value="missing">Faltante</option><option value="wrong_delivery">Entrega incorrecta</option><option value="other">Otro</option></select></label></div><div class="table-wrap"><table class="operations-table"><thead><tr><th>Reclamo</th><th>Cliente / guía</th><th>Tipo</th><th>Prioridad</th><th>Estado</th><th>Fecha</th><th></th></tr></thead><tbody>@forelse($claims as $claim)<tr><td><strong>{{ $claim->claim_number }}</strong><br><small>{{ Str::limit($claim->description,65) }}</small></td><td>{{ $claim->customer_name }}<br><small>{{ $claim->tracking_number ?: 'Sin guía' }}</small></td><td>{{ ['delay'=>'Demora','damage'=>'Paquete dañado','loss'=>'Pérdida','missing'=>'Faltante','wrong_delivery'=>'Entrega incorrecta','other'=>'Otro'][$claim->category] ?? $claim->category }}</td><td>{{ ['low'=>'Baja','normal'=>'Normal','high'=>'Alta','urgent'=>'Urgente'][$claim->priority] ?? $claim->priority }}</td><td>{{ ['open'=>'Abierto','in_progress'=>'En gestión','resolved'=>'Resuelto','closed'=>'Cerrado'][$claim->status] ?? $claim->status }}</td><td>{{ $claim->created_at->format('d/m/Y') }}</td><td><button class="secondary-btn" wire:click="edit({{ $claim->id }})">Editar</button></td></tr>@empty<tr><td colspan="7" class="empty-row">No hay reclamos registrados.</td></tr>@endforelse</tbody></table></div>{{ $claims->links() }}</section>@if($modalOpen)<div class="tracking-overlay"><section class="card tracking-sync-modal"><div class="modal-head"><h2>{{ $editingId?'Editar reclamo':'Nuevo reclamo' }}</h2><button class="modal-close" wire:click="$set('modalOpen',false)">×</button></div><form wire:submit="save" class="tracking-sync-form"><label>Cliente *<input class="input" wire:model="customer_name">@error('customer_name')<small class="form-error">{{ $message }}</small>@enderror</label><label>Teléfono<input class="input" wire:model="customer_phone">@error('customer_phone')<small class="form-error">{{ $message }}</small>@enderror</label><label>Correo<input class="input" wire:model="customer_email">@error('customer_email')<small class="form-error">{{ $message }}</small>@enderror</label><label>N.º de guía<input class="input" wire:model="tracking_number">@error('tracking_number')<small class="form-error">{{ $message }}</small>@enderror</label><label>Tipo<select class="input" wire:model="category"><option value="delay">Demora</option><option value="damage">Paquete dañado</option><option value="loss">Pérdida</option><option value="missing">Faltante</option><option value="wrong_delivery">Entrega incorrecta</option><option value="other">Otro</option></select></label><label>Prioridad<select class="input" wire:model="priority"><option value="low">Baja</option><option value="normal">Normal</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label><label>Estado<select class="input" wire:model="status"><option value="open">Abierto</option><option value="in_progress">En gestión</option><option value="resolved">Resuelto</option><option value="closed">Cerrado</option></select></label><label>Descripción *<textarea class="input" wire:model="description" rows="4"></textarea>@error('description')<small class="form-error">{{ $message }}</small>@enderror</label><label>Resolución<textarea class="input" wire:model="resolution" rows="3"></textarea>@error('resolution')<small class="form-error">{{ $message }}</small>@enderror</label><div class="tracking-sync-actions"><button type="button" class="secondary-btn" wire:click="$set('modalOpen',false)">Cancelar</button><button class="primary-btn">Guardar reclamo</button></div></form></section></div>@endif</div>
+<div class="content operations-page">
+    <div class="welcome">
+        <div>
+            <h1>Reclamos registrados</h1>
+            <p>Consulta, filtra y actualiza el estado de los reclamos postales.</p>
+        </div>
+        <a class="primary-btn" href="{{ route('postal-claims.create') }}">＋ Crear nuevo reclamo</a>
+    </div>
+
+    @if(session('claimNotice'))
+        <div class="card" role="status">{{ session('claimNotice') }}</div>
+    @endif
+
+    <section class="card">
+        <div class="claims-filters" aria-label="Filtros de reclamos">
+            <label>
+                Buscar
+                <input class="input" wire:model.live="search" placeholder="N.º, cliente o guía">
+            </label>
+            <label>
+                Estado
+                <select class="input" wire:model.live="statusFilter">
+                    <option value="">Todos</option>
+                    <option value="open">Abierto</option>
+                    <option value="in_progress">En gestión</option>
+                    <option value="resolved">Resuelto</option>
+                    <option value="closed">Cerrado</option>
+                </select>
+            </label>
+            <label>
+                Tipo
+                <select class="input" wire:model.live="categoryFilter">
+                    <option value="">Todos</option>
+                    <option value="delay">Demora</option>
+                    <option value="damage">Paquete dañado</option>
+                    <option value="loss">Pérdida</option>
+                    <option value="missing">Faltante</option>
+                    <option value="wrong_delivery">Entrega incorrecta</option>
+                    <option value="other">Otro</option>
+                </select>
+            </label>
+        </div>
+
+        <div class="table-wrap">
+            <table class="operations-table">
+                <thead>
+                    <tr>
+                        <th>Reclamo</th>
+                        <th>Cliente / guía</th>
+                        <th>Tipo</th>
+                        <th>Prioridad</th>
+                        <th>Estado</th>
+                        <th>Fecha</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($claims as $claim)
+                        <tr>
+                            <td>
+                                <strong>{{ $claim->claim_number }}</strong><br>
+                                <small>{{ Str::limit($claim->description, 65) }}</small>
+                            </td>
+                            <td>
+                                {{ $claim->customer_name }}<br>
+                                <small>{{ $claim->tracking_number ?: 'Sin guía' }}</small>
+                            </td>
+                            <td>{{ ['delay'=>'Demora','damage'=>'Paquete dañado','loss'=>'Pérdida','missing'=>'Faltante','wrong_delivery'=>'Entrega incorrecta','other'=>'Otro'][$claim->category] ?? $claim->category }}</td>
+                            <td><span class="claim-pill priority-{{ $claim->priority }}">{{ ['low'=>'Baja','normal'=>'Normal','high'=>'Alta','urgent'=>'Urgente'][$claim->priority] ?? $claim->priority }}</span></td>
+                            <td><span class="claim-pill status-{{ $claim->status }}">{{ ['open'=>'Abierto','in_progress'=>'En gestión','resolved'=>'Resuelto','closed'=>'Cerrado'][$claim->status] ?? $claim->status }}</span></td>
+                            <td class="claim-date">{{ $claim->created_at->format('d/m/Y') }}</td>
+                            <td><button class="secondary-btn claim-edit" wire:click="edit({{ $claim->id }})">Editar reclamo</button></td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="7" class="empty-row">No hay reclamos registrados.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+
+        {{ $claims->links() }}
+    </section>
+
+    @if($modalOpen)
+        <div class="tracking-overlay">
+            <section class="card tracking-sync-modal">
+                <div class="modal-head">
+                    <h2>Editar reclamo</h2>
+                    <button class="modal-close" wire:click="$set('modalOpen', false)" aria-label="Cerrar">×</button>
+                </div>
+                <form wire:submit="save" class="tracking-sync-form">
+                    @include('livewire.partials.postal-claim-form-fields')
+                    <div class="tracking-sync-actions">
+                        <button type="button" class="secondary-btn" wire:click="$set('modalOpen', false)">Cancelar</button>
+                        <button class="primary-btn" wire:loading.attr="disabled">Guardar cambios</button>
+                    </div>
+                </form>
+            </section>
+        </div>
+    @endif
+</div>
