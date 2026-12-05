@@ -75,6 +75,8 @@
         .notification-copy time{display:block;margin-top:5px;color:#94a3b8;font-size:10px}
         .notification-empty{padding:24px 16px;color:#aabbd1;text-align:center;font-size:12px}
         .claims-dropdown{right:0}.notification-claims-heading{background:#241b0a;color:#fde68a}
+        .claim-status{display:inline-block;margin-top:5px;padding:2px 6px;border-radius:999px;background:#334155;color:#e2e8f0;font-size:10px;font-weight:700}
+        .claim-status-open{background:#3f2d08;color:#fde68a}.claim-status-in_progress{background:#12395a;color:#bae6fd}.claim-status-resolved{background:#104b3b;color:#a7f3d0}.claim-status-closed{background:#374151;color:#d1d5db}
         @media(max-width:560px){.notification-bell{width:36px;height:36px}.notification-dropdown{right:-55px}}
     </style>
     <button
@@ -129,6 +131,7 @@
                 <span class="notification-copy">
                     <strong>{{ $claim->claim_number }} · {{ $claim->tracking_number ?: 'Sin guía' }}</strong>
                     <span>{{ $claim->customer_name }} · {{ $claim->customer_phone ?: 'Sin teléfono' }}</span>
+                        <span class="claim-status claim-status-{{ $claim->status }}">Estado: {{ ['open' => 'Abierto', 'in_progress' => 'En gestión', 'resolved' => 'Resuelto', 'closed' => 'Cerrado'][$claim->status] ?? $claim->status }}</span>
                     <time>{{ $claim->description }}</time>
                 </span>
             </a>

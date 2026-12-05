@@ -78,6 +78,7 @@ class WhatsAppNotificationsTest extends TestCase
             ->assertSee('REC-202612-00999')
             ->assertSee('NA123456789')
             ->assertSee(self::PHONE)
+            ->assertSee('Estado: Abierto')
             ->assertSee(route('chat', ['phone' => self::PHONE]));
     }
 }
