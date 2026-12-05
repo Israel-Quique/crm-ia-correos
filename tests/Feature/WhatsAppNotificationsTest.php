@@ -71,6 +71,9 @@ class WhatsAppNotificationsTest extends TestCase
         ]);
 
         Livewire::test(WhatsAppNotifications::class)
+            ->assertSee('aria-label="Notificaciones de WhatsApp"', false)
+            ->assertSee('aria-label="Alertas de reclamos"', false)
+            ->assertSee('claim-badge', false)
             ->assertSee('Reclamos pendientes')
             ->assertSee('REC-202612-00999')
             ->assertSee('NA123456789')
