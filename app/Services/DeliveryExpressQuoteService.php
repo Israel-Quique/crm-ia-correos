@@ -62,11 +62,16 @@ class DeliveryExpressQuoteService
     public function rates(): array
     {
         try {
+            $url = trim((string) config('services.delivery_express.url'));
+            if ($url === '') {
+                throw new RuntimeException('Falta configurar DELIVERY_EXPRESS_TARIFF_API_URL en .env.');
+            }
+
             $response = Http::timeout((int) config('services.delivery_express.timeout', 15))
             ->acceptJson()
             ->withOptions(['verify' => (bool) config('services.delivery_express.verify_ssl', false)])
             ->withToken((string) config('services.delivery_express.token'))
-            ->get(config('services.delivery_express.url'));
+            ->get($url);
 
         if ($response->failed()) {
             throw new RuntimeException('El tarifario de Delivery Express no respondió.');

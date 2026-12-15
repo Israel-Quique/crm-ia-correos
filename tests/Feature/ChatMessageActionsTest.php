@@ -12,17 +12,21 @@ use App\Services\WhatsAppTestNumberRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use Tests\Concerns\ActsAsAdministratorWhenRoleless;
 use Tests\TestCase;
 
 class ChatMessageActionsTest extends TestCase
 {
     use RefreshDatabase;
+    use ActsAsAdministratorWhenRoleless;
 
     private const PHONE = '15551234567';
 
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->actingAs(User::factory()->create());
 
         config([
             'services.whatsapp.phone_number_id' => 'test-phone-id',
@@ -190,8 +194,9 @@ class ChatMessageActionsTest extends TestCase
             'wamid.in.reply',
         );
 
-        $this->assertSame(self::PHONE, $delivery['recipient']);
+        $this->assertSame('59164229403', $delivery['recipient']);
         Http::assertSent(fn ($request): bool => $request['context']['message_id'] === 'wamid.in.reply'
+            && $request['to'] === '59164229403'
             && $request['text']['body'] === 'Respuesta');
     }
 }

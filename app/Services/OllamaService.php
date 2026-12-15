@@ -29,7 +29,7 @@ class OllamaService
         $names = ['en' => 'inglés', 'pt' => 'portugués', 'fr' => 'francés', 'de' => 'alemán', 'it' => 'italiano', 'nl' => 'neerlandés', 'ru' => 'ruso', 'ar' => 'árabe', 'zh' => 'chino mandarín', 'ja' => 'japonés', 'ko' => 'coreano', 'th' => 'tailandés', 'hi' => 'hindú', 'bn' => 'bengalí', 'he' => 'hebreo', 'vi' => 'vietnamita', 'es' => 'español'];
         $target = $names[$language] ?? 'español';
         $response = Http::timeout((int) config('services.ollama.timeout', 300))->post(
-            rtrim(config('services.ollama.url', 'http://127.0.0.1:11434'), '/') . '/api/chat',
+            $this->assistantApiUrl(),
             [
                 'model' => config('services.ollama.model', 'llama3.2:3b'),
                 'stream' => false,
@@ -133,8 +133,8 @@ class OllamaService
         }
         $messages[] = ['role' => 'user', 'content' => $message];
         if ($verifiedTrackingReply !== null) return $verifiedTrackingReply;
-        $response = Http::timeout((int) config('services.ollama.timeout', 300))->post(rtrim(config('services.ollama.url', 'http://127.0.0.1:11434'), '/') . '/api/chat', ['model' => config('services.ollama.model', 'llama3.2:3b'), 'stream' => false, 'options' => ['temperature' => $tracking ? 0.0 : (float) config('services.ollama.temperature', 0.2), 'num_predict' => (int) config('services.ollama.num_predict', 512)], 'messages' => $messages]);
-        if ($response->failed()) throw new RuntimeException('Ollama no está disponible o el modelo no existe.');
+        $response = Http::timeout((int) config('services.ollama.timeout', 300))->post($this->assistantApiUrl(), ['model' => config('services.ollama.model', 'llama3.2:3b'), 'stream' => false, 'options' => ['temperature' => $tracking ? 0.0 : (float) config('services.ollama.temperature', 0.2), 'num_predict' => (int) config('services.ollama.num_predict', 512)], 'messages' => $messages]);
+        if ($response->failed()) throw new RuntimeException('El servicio de asistencia no está disponible o el modelo configurado no existe.');
         $answer = trim((string) data_get($response->json(), 'message.content', ''));
         $hasVerifiedQuote = ($quote && isset($quote['tariff']) && is_numeric($quote['tariff']))
             || ($deliveryQuote && isset($deliveryQuote['price']) && is_numeric($deliveryQuote['price']));
@@ -146,6 +146,7 @@ class OllamaService
             foreach ($amountMatches[1] ?? [] as $amount) {
                 $currencyAmounts[] = (float) str_replace(',', '.', $amount);
             }
+
             $wrongAmount = collect($currencyAmounts)->contains(
                 fn (float $amount): bool => abs($amount - $verifiedAmount) > 0.005,
             );
@@ -163,6 +164,16 @@ class OllamaService
             return 'Todavía no puedo confirmar el costo oficial de ese envío porque el tarifario no devolvió una tarifa válida. No realizaré ningún cobro ni mostraré un monto hasta verificarlo.';
         }
         return $answer !== '' ? $answer : 'No recibí una respuesta válida del agente.';
+    }
+
+    private function assistantApiUrl(): string
+    {
+        $baseUrl = rtrim((string) config('services.ollama.url'), '/');
+        if ($baseUrl === '') {
+            throw new RuntimeException('Falta configurar AI_BASE_URL en .env.');
+        }
+
+        return $baseUrl.'/api/chat';
     }
 
     private function extractTracking(string $message): ?string

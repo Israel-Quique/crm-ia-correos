@@ -12,6 +12,13 @@ class AgentQuotationSafetyTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.ollama.url' => 'http://127.0.0.1:11434']);
+    }
+
     public function test_ems_rechaza_un_precio_inventado_por_el_modelo(): void
     {
         Http::fake([
@@ -167,7 +174,7 @@ class AgentQuotationSafetyTest extends TestCase
         $answer = app(OllamaService::class)->chat('¿Dónde está mi paquete C0001A89911BO?');
 
         $this->assertStringContainsString('64229403', $answer);
-        $this->assertStringContainsString('Sin movimientos o sin clasificación confiable', $answer);
+        $this->assertStringContainsString('todavía no puedo confirmar su último estado', $answer);
         Http::assertNothingSent();
     }
 

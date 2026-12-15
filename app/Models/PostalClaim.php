@@ -8,7 +8,7 @@ class PostalClaim extends Model
 {
     protected $fillable = [
         'postal_package_id', 'assigned_to', 'claim_number', 'customer_name',
-        'customer_phone', 'customer_email', 'tracking_number', 'category',
+        'customer_phone', 'customer_email', 'scope', 'tracking_number', 'category',
         'priority', 'status', 'description', 'resolution', 'resolved_at',
     ];
 

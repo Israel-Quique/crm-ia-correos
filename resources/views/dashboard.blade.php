@@ -62,6 +62,9 @@ body.night-mode .app-shell .content .dashboard-metric-dialog .primary-btn{backgr
 @endpush
 @section('content')
 <style>
+.dashboard-kpi-section{margin-top:18px}.dashboard-kpi-heading{margin:0 0 12px;font-size:18px}.dashboard-kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.dashboard-kpi-card{min-width:0;padding:20px}.dashboard-kpi-card h3{margin:0 0 12px;font-size:14px}.dashboard-kpi-primary{display:block;font:700 30px 'Space Grotesk';letter-spacing:-.03em}.dashboard-kpi-secondary{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px;font-size:11px}.dashboard-kpi-card .dashboard-kpi-note{margin-top:12px;padding-top:10px;border-top:1px solid #3a5061;font-size:12px;line-height:1.55}.dashboard-chart{display:grid;gap:9px;margin:14px 0 0}.dashboard-chart-row{display:grid;grid-template-columns:90px minmax(0,1fr) 68px;gap:10px;align-items:center;font-size:11px}.dashboard-chart-track{display:block;height:9px;overflow:hidden;border-radius:20px;background:#354a59}.dashboard-chart-track i{display:block;height:100%;min-width:0;border-radius:inherit}.dashboard-chart-row>strong{text-align:right;font-size:11px;white-space:nowrap}.dashboard-chart-fill-blue{background:#65a9ff}.dashboard-chart-fill-gold{background:#e5ad3f}.dashboard-chart-fill-good{background:#20c997}.dashboard-chart-fill-bad{background:#ff7582}.app-shell>.main{width:auto;min-width:0;flex:1 1 0}.dashboard-page{width:100%;min-width:0;max-width:100%;overflow-x:hidden}.dashboard-page .dashboard-metrics,.dashboard-page .dashboard-kpi-grid,.dashboard-page .dashboard-insights,.dashboard-page .dashboard-columns,.dashboard-page .dashboard-bottom-grid{width:100%;min-width:0}@media(max-width:760px){.dashboard-kpi-grid{grid-template-columns:minmax(0,1fr)}}@media(max-width:600px){.dashboard-kpi-card{padding:16px}.dashboard-chart-row{grid-template-columns:76px minmax(0,1fr) 60px;gap:7px}}
+</style>
+<style>
 .dashboard-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}.dashboard-stat{position:relative;padding:20px}.dashboard-stat>span{display:block;color:#60728b;font-size:12px;font-weight:700}.dashboard-stat strong{display:block;margin:12px 0 3px;font:700 30px 'Space Grotesk';color:#102a4c}.dashboard-stat small,.dashboard-panel p,.service-row small,.dashboard-activity small{color:#71839a;font-size:11px}.dashboard-stat-icon,.service-symbol{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:700;margin-bottom:15px}.warning{background:#fff2d6;color:#d97706}.blue{background:#e4efff;color:#3478d4}.purple{background:#eee8ff;color:#7956d8}.green{background:#ddf8ec;color:#0b9a67}.dashboard-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}.dashboard-panel{padding:21px}.dashboard-panel-head{display:flex;justify-content:space-between;align-items:start;margin-bottom:8px}.dashboard-panel h2{margin:0;color:#102a4c;font-size:17px}.dashboard-panel p{margin:5px 0 0}.dashboard-badge{font-size:10px;color:#0b9a67;background:#ddf8ec;padding:6px 9px;border-radius:20px;font-weight:700}.service-row,.dashboard-activity{display:flex;align-items:center;gap:12px;padding:15px 0;border-top:1px solid #e5ebf2}.service-row>div:nth-child(2),.dashboard-activity>div:last-child{flex:1}.service-row .service-symbol{margin:0}.service-row strong,.dashboard-activity strong{display:block;font-size:13px;color:#294968}.service-value{font-size:12px}.success{color:#0b9a67}.danger{color:#dc4b4b}.dashboard-live{font-size:11px;color:#0b9a67;font-weight:700}.dashboard-page{color:#102a4c!important}@media(max-width:900px){.dashboard-metrics{grid-template-columns:repeat(2,1fr)}}@media(max-width:600px){.dashboard-metrics,.dashboard-columns{grid-template-columns:1fr}}body.night-mode .dashboard-stat strong,body.night-mode .dashboard-panel h2,body.night-mode .service-row strong,body.night-mode .dashboard-activity strong{color:#f8fafc}body.night-mode .dashboard-stat>span,body.night-mode .dashboard-stat small,body.night-mode .dashboard-panel p,body.night-mode .service-row small,body.night-mode .dashboard-empty{color:#9aafd0}body.night-mode .dashboard-panel,body.night-mode .dashboard-stat{background:#0c1528!important;border-color:#233451!important}body.night-mode .service-row,body.night-mode .dashboard-activity{border-color:#233451}
 </style>
 <style>
@@ -92,6 +95,13 @@ body.night-mode .dashboard-stat small{color:#aabbd0}
 body.night-mode .dashboard-panel{background:linear-gradient(145deg,#111f30,#18283a);border-color:#334766}
 body.night-mode .dashboard-panel-head{border-color:#eab30855}
 </style>
+<style>
+.app-shell .dashboard-page .dashboard-kpi-heading,.app-shell .dashboard-page .dashboard-kpi-card h3,.app-shell .dashboard-page .dashboard-kpi-primary{color:#f8fafc}
+.app-shell .dashboard-page .dashboard-kpi-secondary{color:#cbd5e1}
+.app-shell .dashboard-page .dashboard-kpi-secondary strong,.app-shell .dashboard-page .dashboard-chart-row>strong{color:#f8fafc}
+.app-shell .dashboard-page .dashboard-kpi-card .dashboard-kpi-note{color:#cbd5e1}
+.app-shell .dashboard-page .dashboard-chart-row>span:first-child{color:#cbd5e1}
+</style>
 <main class="content dashboard-page">
 <div class="welcome"><div><h1>Panel principal</h1><p>Vista operativa del sistema y sus canales de atención.</p></div><span class="dashboard-live"><i></i> Actualizado ahora</span></div>
 <div class="dashboard-period"><span>Periodo:</span><a class="{{ ($period ?? 'today') === 'today' ? 'active' : '' }}" href="{{ route('dashboard', ['period' => 'today']) }}">Hoy</a><a class="{{ ($period ?? '') === '7d' ? 'active' : '' }}" href="{{ route('dashboard', ['period' => '7d']) }}">7 días</a><a class="{{ ($period ?? '') === '30d' ? 'active' : '' }}" href="{{ route('dashboard', ['period' => '30d']) }}">30 días</a><button type="button" disabled>Periodo personalizado</button><b>● &nbsp;Rango activo: {{ ($period ?? 'today') === '7d' ? '7 días' : (($period ?? 'today') === '30d' ? '30 días' : 'Hoy') }} ({{ now()->format('d M Y') }})</b></div>
@@ -104,6 +114,63 @@ body.night-mode .dashboard-panel-head{border-color:#eab30855}
     <small>{{ $description }}</small>
 </button>
 @endforeach
+</section>
+<section class="dashboard-kpi-section" aria-labelledby="dashboardKpisHeading">
+    <h2 class="dashboard-kpi-heading" id="dashboardKpisHeading">¿Cómo va la atención?</h2>
+    <div class="dashboard-kpi-grid">
+        <article class="card dashboard-panel dashboard-kpi-card">
+            <h3>¿Cuánto tardamos en responder?</h3>
+            <strong class="dashboard-kpi-primary">{{ $kpis['first_response']['median_minutes'] === null ? 'Sin datos' : ($kpis['first_response']['median_minutes'] < 1 ? number_format($kpis['first_response']['median_minutes'] * 60, 0).' s' : number_format($kpis['first_response']['median_minutes'], 0).' min') }}</strong>
+            <div class="dashboard-kpi-secondary">
+                <span>Tiempo habitual</span>
+                <span><strong>9 de cada 10:</strong> {{ $kpis['first_response']['p90_minutes'] === null ? 'sin datos' : ($kpis['first_response']['p90_minutes'] < 1 ? number_format($kpis['first_response']['p90_minutes'] * 60, 0).' s o menos' : number_format($kpis['first_response']['p90_minutes'], 0).' min o menos') }}</span>
+            </div>
+            <div class="dashboard-chart" role="img" aria-label="Tiempo habitual de respuesta y tiempo para 9 de cada 10 consultas">
+                <div class="dashboard-chart-row"><span>Habitual</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-blue" style="width:{{ $kpis['first_response']['p90_minutes'] ? min(100, ($kpis['first_response']['median_minutes'] / $kpis['first_response']['p90_minutes']) * 100) : 0 }}%"></i></span><strong>{{ $kpis['first_response']['median_minutes'] === null ? '—' : ($kpis['first_response']['median_minutes'] < 1 ? number_format($kpis['first_response']['median_minutes'] * 60, 0).' s' : number_format($kpis['first_response']['median_minutes'], 0).' min') }}</strong></div>
+                <div class="dashboard-chart-row"><span>9 de cada 10</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-gold" style="width:{{ $kpis['first_response']['p90_minutes'] ? 100 : 0 }}%"></i></span><strong>{{ $kpis['first_response']['p90_minutes'] === null ? '—' : ($kpis['first_response']['p90_minutes'] < 1 ? number_format($kpis['first_response']['p90_minutes'] * 60, 0).' s' : number_format($kpis['first_response']['p90_minutes'], 0).' min') }}</strong></div>
+            </div>
+            <p class="dashboard-kpi-note">{{ number_format($kpis['first_response']['responded']) }} conversaciones respondidas · {{ number_format($kpis['first_response']['unanswered']) }} llevan más de un día sin respuesta. Si la misma persona vuelve a escribir antes de 24 horas, se cuenta como una sola conversación. El tiempo incluye noches y fines de semana.</p>
+        </article>
+        <article class="card dashboard-panel dashboard-kpi-card">
+            <h3>Reclamos atendidos a tiempo</h3>
+            <strong class="dashboard-kpi-primary">{{ $kpis['claims']['sla_percentage'] === null ? 'Sin datos' : number_format($kpis['claims']['sla_percentage'], 0).'%' }}</strong>
+            <div class="dashboard-kpi-secondary">
+                <span>{{ number_format($kpis['claims']['resolved_within_sla']) }} de {{ number_format($kpis['claims']['sla_denominator']) }} atendidos en un máximo de 48 horas</span>
+            </div>
+            <div class="dashboard-chart" role="img" aria-label="Cantidad de reclamos atendidos a tiempo y fuera del plazo">
+                <div class="dashboard-chart-row"><span>A tiempo</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-good" style="width:{{ $kpis['claims']['sla_denominator'] ? ($kpis['claims']['resolved_within_sla'] / $kpis['claims']['sla_denominator']) * 100 : 0 }}%"></i></span><strong>{{ number_format($kpis['claims']['resolved_within_sla']) }}</strong></div>
+                <div class="dashboard-chart-row"><span>Fuera de plazo</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-bad" style="width:{{ $kpis['claims']['sla_denominator'] ? ($kpis['claims']['outside_sla'] / $kpis['claims']['sla_denominator']) * 100 : 0 }}%"></i></span><strong>{{ number_format($kpis['claims']['outside_sla']) }}</strong></div>
+            </div>
+            <p class="dashboard-kpi-note">Abiertos en el periodo: {{ number_format($kpis['claims']['open']) }} · Fuera del plazo: {{ number_format($kpis['claims']['overdue_open']) }} · Espera promedio: {{ $kpis['claims']['average_open_hours'] === null ? 'sin datos' : ($kpis['claims']['average_open_hours'] >= 24 ? number_format($kpis['claims']['average_open_hours'] / 24, 1).' días' : number_format($kpis['claims']['average_open_hours'], 1).' horas') }} · El más antiguo espera {{ $kpis['claims']['oldest_open_hours'] === null ? '—' : ($kpis['claims']['oldest_open_hours'] >= 24 ? number_format($kpis['claims']['oldest_open_hours'] / 24, 1).' días' : number_format($kpis['claims']['oldest_open_hours'], 1).' horas') }}.@if ($kpis['claims']['missing_resolution_date'] > 0) {{ number_format($kpis['claims']['missing_resolution_date']) }} resueltos sin fecha, no incluidos.@endif</p>
+        </article>
+        <article class="card dashboard-panel dashboard-kpi-card">
+            <h3>Comprobantes de pago</h3>
+            <strong class="dashboard-kpi-primary">{{ number_format($kpis['payments']['pending']) }}</strong>
+            <div class="dashboard-kpi-secondary">
+                <span>Por revisar</span>
+                <span><strong>Pagos confirmados:</strong> {{ $kpis['payments']['verified_percentage'] === null ? 'sin datos' : number_format($kpis['payments']['verified_percentage'], 0).'%' }}</span>
+                <span><strong>No eran comprobantes:</strong> {{ $kpis['payments']['not_payment_percentage'] === null ? 'sin datos' : number_format($kpis['payments']['not_payment_percentage'], 0).'%' }}</span>
+            </div>
+            <div class="dashboard-chart" role="img" aria-label="Proporción de pagos confirmados y archivos que no eran comprobantes">
+                <div class="dashboard-chart-row"><span>Confirmados</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-good" style="width:{{ $kpis['payments']['verified_percentage'] ?? 0 }}%"></i></span><strong>{{ $kpis['payments']['verified_percentage'] === null ? '—' : number_format($kpis['payments']['verified_percentage'], 0).'%' }}</strong></div>
+                <div class="dashboard-chart-row"><span>No eran comprobantes</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-gold" style="width:{{ $kpis['payments']['not_payment_percentage'] ?? 0 }}%"></i></span><strong>{{ $kpis['payments']['not_payment_percentage'] === null ? '—' : number_format($kpis['payments']['not_payment_percentage'], 0).'%' }}</strong></div>
+            </div>
+            <p class="dashboard-kpi-note">{{ number_format($kpis['payments']['reviewed']) }} revisados durante el periodo · Tiempo para revisar: {{ $kpis['payments']['average_review_hours'] === null ? 'sin datos' : ($kpis['payments']['average_review_hours'] >= 24 ? number_format($kpis['payments']['average_review_hours'] / 24, 1).' días' : number_format($kpis['payments']['average_review_hours'], 1).' horas') }}.</p>
+        </article>
+        <article class="card dashboard-panel dashboard-kpi-card">
+            <h3>Respuestas enviadas automáticamente</h3>
+            <strong class="dashboard-kpi-primary">{{ $kpis['automatic_replies']['success_percentage'] === null ? 'Sin datos' : number_format($kpis['automatic_replies']['success_percentage'], 0).'%' }}</strong>
+            <div class="dashboard-kpi-secondary">
+                <span>Se enviaron</span>
+                <span><strong>No se enviaron:</strong> {{ $kpis['automatic_replies']['failed'] }}</span>
+            </div>
+            <div class="dashboard-chart" role="img" aria-label="Respuestas automáticas enviadas y no enviadas">
+                <div class="dashboard-chart-row"><span>Enviadas</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-good" style="width:{{ $kpis['automatic_replies']['success_percentage'] ?? 0 }}%"></i></span><strong>{{ number_format($kpis['automatic_replies']['sent']) }}</strong></div>
+                <div class="dashboard-chart-row"><span>No enviadas</span><span class="dashboard-chart-track"><i class="dashboard-chart-fill-bad" style="width:{{ $kpis['automatic_replies']['failure_percentage'] ?? 0 }}%"></i></span><strong>{{ number_format($kpis['automatic_replies']['failed']) }}</strong></div>
+            </div>
+            <p class="dashboard-kpi-note">Se intentaron {{ number_format($kpis['automatic_replies']['attempted']) }} respuestas; {{ number_format($kpis['automatic_replies']['processing']) }} siguen en proceso. Esto indica si salió el mensaje, no si la consulta quedó resuelta.</p>
+        </article>
+    </div>
 </section>
 <dialog id="dashboardMetric0" class="dashboard-metric-dialog" aria-labelledby="dashboardMetricTitle0">
     <div class="modal-head"><div><h2 id="dashboardMetricTitle0">Mensajes no leídos</h2><p>Mensajes entrantes sin fecha de lectura registrada.</p></div><button type="button" class="modal-close" aria-label="Cerrar" onclick="this.closest('dialog').close()">×</button></div>
@@ -146,13 +213,13 @@ body.night-mode .dashboard-panel-head{border-color:#eab30855}
 </dialog>
 <section class="dashboard-columns"><div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Centro operativo</h2><p>Estado de servicios críticos</p></div><span class="dashboard-badge">EN VIVO</span></div>
 <div class="service-row"><div class="service-symbol blue">⌁</div><div><strong>Errores de APIs</strong><small>Incidencias registradas</small></div><b class="service-value {{ $apiErrors ? 'danger' : 'success' }}">{{ $apiErrors ?: 'Sin errores' }}</b></div>
-<div class="service-row"><div class="service-symbol purple"> </div><div><strong>Estado de Ollama</strong><small>Motor local de inteligencia artificial</small></div><b class="service-value {{ $ollamaOnline ? 'success' : 'danger' }}"><i></i>{{ $ollamaOnline ? 'Operativo' : 'Desconectado' }}</b></div></div>
+</div>
 <div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Últimas actividades</h2><p>Movimientos recientes del sistema</p></div></div>
 @forelse ($activities as $activity)<div class="dashboard-activity"><div class="activity-dot"></div><div><strong>{{ $activity->direction === 'inbound' ? 'Nuevo mensaje recibido' : 'Mensaje enviado' }}</strong><small>{{ $activity->contact_name ?: $activity->phone }} · {{ optional($activity->created_at)->diffForHumans() }}</small></div></div>@empty<div class="dashboard-empty">Todavía no hay actividades recientes.</div>@endforelse</div></section>
 <section class="dashboard-bottom-grid">
-    <div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Rendimiento de APIs y servicios</h2><p>Postar, SIOP, SITRA y Ollama</p></div><span class="dashboard-badge">{{ $apiErrors }} errores API</span></div><div class="api-row"><b>Postar</b><span>Gestión postal · 44 ms</span><strong class="success">● Disponible</strong></div><div class="api-row"><b>SIOP</b><span>Operaciones internas · 62 ms</span><strong class="success">● Disponible</strong></div><div class="api-row"><b>SITRA</b><span>Trazabilidad · 51 ms</span><strong class="success">● Disponible</strong></div><div class="api-row"><b>Ollama</b><span>Motor local IA · Sin sesión activa</span><strong class="danger">● Desconectado</strong></div><small class="sync-total">Guías sincronizadas recientemente: <b>{{ $availablePackages }}</b></small></div>
+    <div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Rendimiento de APIs y servicios</h2><p>Postar, SIOP y SITRA</p></div><span class="dashboard-badge">{{ $apiErrors }} errores API</span></div><div class="api-row"><b>Postar</b><span>Gestión postal · 44 ms</span><strong class="success">● Disponible</strong></div><div class="api-row"><b>SIOP</b><span>Operaciones internas · 62 ms</span><strong class="success">● Disponible</strong></div><div class="api-row"><b>SITRA</b><span>Trazabilidad · 51 ms</span><strong class="success">● Disponible</strong></div><small class="sync-total">Guías sincronizadas recientemente: <b>{{ $availablePackages }}</b></small></div>
     <div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Actividad y usuarios</h2><p>Movimientos recientes y operadores en línea</p></div><span class="dashboard-badge">3 en línea</span></div>@foreach($activities->take(2) as $activity)<div class="dashboard-activity"><div class="activity-dot"></div><div><strong>{{ $activity->direction === 'inbound' ? 'Nuevo mensaje recibido' : 'Mensaje enviado' }} · {{ $activity->contact_name ?: $activity->phone }}</strong><small>{{ optional($activity->created_at)->diffForHumans() }}</small></div></div>@endforeach<h4>USUARIOS CONECTADOS</h4><div class="user-row"><b>Sofía Castillo</b><span>Activa · ahora</span></div><div class="user-row"><b>Diego Quispe (Operador)</b><span>Rastreo · hace 8m</span></div><div class="user-row"><b>Valeria Mamani (Aduana)</b><span>Despacho · hace 22m</span></div></div>
-    <div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Alertas críticas</h2><p>Autenticación, API, sincronización y aduana</p></div><span class="alert-filter">Todas &nbsp; Alta &nbsp; Media</span></div><div class="alert-card high"><b>Vencimiento aduanero (9 paquetes)</b><small>Guías internacionales próximas a vencer plazo en depósito aduanero.</small></div><div class="alert-card medium"><b>Renovación de token / autenticación</b><small>Credencial de servicio auxiliar vence en 48 horas; revisar rotación automática.</small></div><div class="alert-card info"><b>Sincronización de guías y API</b><small>API principal sin errores; motor Ollama en espera de conexión local.</small></div></div>
+    <div class="card dashboard-panel"><div class="dashboard-panel-head"><div><h2>Alertas críticas</h2><p>Autenticación, API, sincronización y aduana</p></div><span class="alert-filter">Todas &nbsp; Alta &nbsp; Media</span></div><div class="alert-card high"><b>Vencimiento aduanero (9 paquetes)</b><small>Guías internacionales próximas a vencer plazo en depósito aduanero.</small></div><div class="alert-card medium"><b>Renovación de token / autenticación</b><small>Credencial de servicio auxiliar vence en 48 horas; revisar rotación automática.</small></div><div class="alert-card info"><b>Sincronización de guías y API</b><small>Revisa el estado de las conexiones y la sincronización de paquetes.</small></div></div>
 </section>
 </main>
 @endsection

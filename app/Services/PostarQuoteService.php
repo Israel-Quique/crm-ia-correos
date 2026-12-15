@@ -52,10 +52,15 @@ class PostarQuoteService
             }
         }
 
+        $url = trim((string) config('services.postar.url'));
+        if ($url === '') {
+            throw new RuntimeException('Falta configurar EMS_CALCULATOR_API_URL en .env.');
+        }
+
         $response = Http::timeout((int) config('services.postar.timeout', 15))
             ->acceptJson()
             ->withOptions(['verify' => filter_var(config('services.postar.verify_ssl', false), FILTER_VALIDATE_BOOLEAN)])
-            ->post(config('services.postar.url', 'https://postar.correos.gob.bo/api/calcular'), $body);
+            ->post($url, $body);
 
         if ($response->failed()) {
             $detail = trim((string) data_get($response->json(), 'message', data_get($response->json(), 'error', '')));

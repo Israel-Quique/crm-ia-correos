@@ -8,12 +8,14 @@ use App\Models\User;
 use App\Services\AutomaticResponseMatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Tests\Concerns\ActsAsAdministratorWhenRoleless;
 use Tests\TestCase;
 use ZipArchive;
 
 class AutomaticResponsesTest extends TestCase
 {
     use RefreshDatabase;
+    use ActsAsAdministratorWhenRoleless;
 
     public function test_it_saves_a_custom_response_and_splits_trigger_phrases(): void
     {

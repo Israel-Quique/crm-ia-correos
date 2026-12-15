@@ -93,10 +93,10 @@
                         </article>
                         <article class="decision-tree-map-flow claim-flow {{ ($simulatorContext['flow'] ?? null) === 'claim' ? 'is-current-flow' : '' }}">
                             <header><span class="flow-index">C</span><div><small>RAMA DE RECLAMOS</small><strong>Reportar un problema</strong></div><span class="flow-status">ACTIVO</span></header>
-                            <div class="map-node decision-node {{ in_array($simulatorNode, ['claim_category', 'claim_tracking', 'claim_description'], true) ? 'is-current' : '' }}"><small>DECISION NODE</small><strong>¿Qué pasó y por qué deseas reclamar?</strong></div>
+                            <div class="map-node decision-node {{ in_array($simulatorNode, ['claim_category', 'claim_scope', 'claim_tracking', 'claim_description'], true) ? 'is-current' : '' }}"><small>DECISION NODE</small><strong>{{ $simulatorNode === 'claim_scope' ? '¿El envío es nacional o internacional?' : '¿Qué pasó y por qué deseas reclamar?' }}</strong></div>
                             <div class="map-node-connector" aria-hidden="true"></div>
                             <div class="claim-case-branches"><div class="map-node terminal-node {{ ($simulatorContext['category'] ?? '') === 'delay' ? 'is-current' : '' }}"><small>CASO</small><strong>Demora</strong></div><div class="map-node terminal-node {{ in_array($simulatorContext['category'] ?? '', ['damage', 'loss', 'missing', 'wrong_delivery'], true) ? 'is-current' : '' }}"><small>CASO</small><strong>Daño · pérdida · faltante · entrega incorrecta</strong></div></div>
-                            <div class="map-node terminal-node map-terminal-summary {{ $simulatorNode === 'claim_terminal' ? 'is-current' : '' }}"><small>TERMINAL NODE · SEGUIMIENTO</small><strong>Motivo · guía · descripción · derivación y solución</strong></div>
+                            <div class="map-node terminal-node map-terminal-summary {{ $simulatorNode === 'claim_terminal' ? 'is-current' : '' }}"><small>TERMINAL NODE · SEGUIMIENTO</small><strong>Motivo · tipo de envío · guía según corresponda · descripción · derivación y solución</strong></div>
                         </article>
                     </div>
                 </div>

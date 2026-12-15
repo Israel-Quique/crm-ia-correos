@@ -2,22 +2,28 @@
 
 return [
     'ollama' => [
-        'url' => env('OLLAMA_URL', 'http://127.0.0.1:11434'),
-        'model' => env('OLLAMA_MODEL', 'llama3.2:3b'),
+        'url' => env('AI_BASE_URL', env('OLLAMA_URL')),
+        'model' => env('AI_MODEL', env('OLLAMA_MODEL', 'llama3.2:3b')),
         'timeout' => env('OLLAMA_TIMEOUT', 300),
         'temperature' => env('OLLAMA_TEMPERATURE', 0.2),
         'num_predict' => env('OLLAMA_NUM_PREDICT', 512),
     ],
     'postar' => [
-        'url' => env('EMS_CALCULATOR_API_URL', 'https://postar.correos.gob.bo/api/calcular'),
+        'url' => env('EMS_CALCULATOR_API_URL'),
         'timeout' => env('POSTAR_TIMEOUT', 15),
         'verify_ssl' => env('EMS_CALCULATOR_VERIFY_SSL', true),
     ],
     'delivery_express' => [
-        'url' => env('DELIVERY_EXPRESS_TARIFF_API_URL', 'https://dev.correos.gob.bo:18100/api/tarifarios/delivery-express'),
+        'url' => env('DELIVERY_EXPRESS_TARIFF_API_URL'),
         'token' => env('DELIVERY_EXPRESS_TARIFF_API_TOKEN'),
         'timeout' => env('DELIVERY_EXPRESS_TIMEOUT', 15),
         'verify_ssl' => env('DELIVERY_EXPRESS_VERIFY_SSL', true),
+    ],
+    'customer_requests' => [
+        'url' => env('CUSTOMER_REQUESTS_API_URL'),
+        'token' => env('CUSTOMER_REQUESTS_API_TOKEN'),
+        'timeout' => env('CUSTOMER_REQUESTS_API_TIMEOUT', 30),
+        'verify_ssl' => filter_var(env('CUSTOMER_REQUESTS_API_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
     ],
     'crm_api' => [
         'url' => env('CRM_API_URL'),
@@ -25,9 +31,9 @@ return [
         'timeout' => env('CRM_API_TIMEOUT', 60),
     ],
     'postal' => [
-        'siop_url' => env('PAQUETES_EVENTOS_API_URL', 'https://dev.correos.gob.bo:18100/api/paquetes-eventos'),
+        'siop_url' => env('PAQUETES_EVENTOS_API_URL'),
         'siop_token' => env('PAQUETES_EVENTOS_API_TOKEN'),
-        'sitra_url' => env('TRACKING_API_URL', 'https://sitra.correos.gob.bo/api/tracking/paquetes'),
+        'sitra_url' => env('TRACKING_API_URL'),
         'sitra_token' => env('TRACKING_SQLSERVER_TOKEN'),
         'timeout' => env('POSTAL_API_TIMEOUT', 90),
         'page_delay_ms' => env('POSTAL_API_PAGE_DELAY_MS', 350),
@@ -41,6 +47,7 @@ return [
         'verify_ssl' => filter_var(env('CDS_API_VERIFY_SSL', false), FILTER_VALIDATE_BOOLEAN),
     ],
     'whatsapp' => [
+        'graph_url' => env('WHATSAPP_GRAPH_API_URL'),
         'api_version' => env('WHATSAPP_META_API_VERSION', env('WHATSAPP_API_VERSION', 'v23.0')),
         'phone_number_id' => env('WHATSAPP_META_PHONE_NUMBER_ID', env('WHATSAPP_PHONE_NUMBER_ID')),
         'business_account_id' => env('WHATSAPP_META_BUSINESS_ACCOUNT_ID', env('WHATSAPP_BUSINESS_ACCOUNT_ID')),

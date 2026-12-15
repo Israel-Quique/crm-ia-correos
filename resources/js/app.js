@@ -783,8 +783,8 @@ if (document.querySelector('.dashboard-grid') && localStorage.getItem('crm-aiMod
         const input = form.querySelector('input'); const question = input.value.trim(); if (!question) return;
         messages.insertAdjacentHTML('beforeend', `<div class="ai-bubble" style="margin:12px 0 12px auto;background:#fff1bd;border-radius:16px 4px 16px 16px">${question.replace(/</g, '&lt;')}</div>`);
         input.value = ''; messages.scrollTop = messages.scrollHeight;
-        const thinking = document.createElement('div'); thinking.className = 'ai-bubble'; thinking.textContent = 'Consultando Ollama...'; messages.appendChild(thinking);
-        try { const token = document.querySelector('meta[name="csrf-token"]')?.content || ''; const response = await fetch('/api/assistant/chat', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify({message:question})}); const data = await response.json(); thinking.textContent = data.reply || data.message || 'No hubo respuesta.'; } catch { thinking.textContent = 'No se pudo conectar con Ollama.'; }
+        const thinking = document.createElement('div'); thinking.className = 'ai-bubble'; thinking.textContent = 'Preparando respuesta...'; messages.appendChild(thinking);
+        try { const token = document.querySelector('meta[name="csrf-token"]')?.content || ''; const response = await fetch('/api/assistant/chat', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify({message:question})}); const data = await response.json(); thinking.textContent = data.reply || data.message || 'No hubo respuesta.'; } catch { thinking.textContent = 'No se pudo completar la consulta.'; }
         messages.scrollTop = messages.scrollHeight;
     });
 }

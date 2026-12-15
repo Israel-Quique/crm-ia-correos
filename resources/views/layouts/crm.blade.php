@@ -16,6 +16,8 @@
 </head>
 <body>
 <div class="app-shell">
+    @php($topUser=auth()->user())
+    @php($isPaymentOperator=$topUser?->isPaymentOperator() ?? false)
     <aside class="sidebar">
         <div class="brand">
             <span class="brand-mark">CB</span>
@@ -40,42 +42,135 @@
             <symbol id="nav-logout" viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H3M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5"/></symbol>
         </svg>
         <nav class="sidebar-nav" aria-label="Navegación principal">
+            @if($isPaymentOperator)
+                @if($topUser?->hasPermission('ver-chat'))
+                <a class="nav-item {{ request()->routeIs('chat')?'active':'' }}" href="{{ route('chat') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chat"></use></svg></span><em>Ver conversaciones</em>
+                </a>
+                @endif
+                @if($topUser?->hasPermission('ver-comprobantes'))
+                <a class="nav-item {{ request()->routeIs('payment-verifications.*')?'active':'' }}" href="{{ route('payment-verifications.index') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-check"></use></svg></span><em>Comprobantes de pago</em>
+                </a>
+                @endif
+                @if($topUser?->hasPermission('ver-rastreo'))
+                <a class="nav-item {{ request()->routeIs('tracking.*')?'active':'' }}" href="{{ route('tracking.national') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-route"></use></svg></span><em>Guías y rastreo</em>
+                </a>
+                @endif
+            @else
+            @if($topUser?->hasPermission('ver-dashboard'))
             <a class="nav-item {{ request()->routeIs('dashboard')?'active':'' }}" href="{{ route('dashboard') }}" aria-label="Panel principal">
                 <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-home"></use></svg></span><em>Panel principal</em>
             </a>
-            <a class="nav-item {{ request()->routeIs('postal-campaigns*')?'active':'' }}" href="{{ route('postal-campaigns') }}">
-                <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em>
-            </a>
-            <details class="nav-group" data-compact="OP" {{ request()->routeIs('tariffs','tracking.*','postal-claims')?'open':'' }}>
-                <summary class="nav-label">OPERACIONES POSTALES</summary>
-                <a class="nav-item {{ request()->routeIs('tariffs')?'active':'' }}" href="{{ route('tariffs') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chart"></use></svg></span><em>Delivery Express · Tarifas</em></a>
-                <a class="nav-item {{ request()->routeIs('tracking.*')?'active':'' }}" href="{{ route('tracking.national') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-route"></use></svg></span><em>Rastreo postal</em></a>
-                <a class="nav-item {{ request()->routeIs('postal-claims')?'active':'' }}" href="{{ route('postal-claims') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-list"></use></svg></span><em>Reclamos postales</em></a>
+            @endif
+            @if($topUser?->hasPermission('gestionar-campanas'))
+            <details class="nav-group" data-compact="CA" {{ request()->routeIs('postal-campaigns*', 'postal-campaign-templates*', 'promotions')?'open':'' }}>
+                <summary class="nav-label">CAMPAÑAS</summary>
+                <a class="nav-item {{ request()->routeIs('postal-campaigns*')?'active':'' }}" href="{{ route('postal-campaigns') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('promotions')?'active':'' }}" href="{{ route('promotions') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-bolt"></use></svg></span><em>Promociones</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('postal-campaign-templates.national')?'active':'' }}" href="{{ route('postal-campaign-templates.national') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Mensajes predeterminados · Nacional</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('postal-campaign-templates.international')?'active':'' }}" href="{{ route('postal-campaign-templates.international') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Mensajes predeterminados · Internacional</em>
+                </a>
             </details>
+            @endif
+            @if($topUser?->hasPermission('consultar-tarifas') || $topUser?->hasPermission('ver-rastreo'))
+            <details class="nav-group" data-compact="OP" {{ request()->routeIs('tariffs','tracking.*')?'open':'' }}>
+                <summary class="nav-label">OPERACIONES POSTALES</summary>
+                @if($topUser?->hasPermission('consultar-tarifas'))
+                <a class="nav-item {{ request()->routeIs('tariffs')?'active':'' }}" href="{{ route('tariffs') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chart"></use></svg></span><em>Delivery Express · Tarifas</em></a>
+                @endif
+                @if($topUser?->hasPermission('ver-rastreo'))
+                <a class="nav-item {{ request()->routeIs('tracking.*')?'active':'' }}" href="{{ route('tracking.national') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-route"></use></svg></span><em>Guías y rastreo</em></a>
+                @endif
+            </details>
+            @endif
+            @if($topUser?->hasPermission('gestionar-reclamos'))
+            <details class="nav-group" data-compact="RC" {{ request()->routeIs('postal-claims*')?'open':'' }}>
+                <summary class="nav-label">RECLAMOS POSTALES</summary>
+                <a class="nav-item {{ request()->routeIs('postal-claims')?'active':'' }}" href="{{ route('postal-claims') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-list"></use></svg></span><em>Tabla de reclamos</em></a>
+            </details>
+            @endif
+            @if($topUser?->hasPermission('gestionar-respuestas-automaticas') || $topUser?->hasPermission('gestionar-flujos'))
             <details class="nav-group" data-compact="AU" {{ request()->routeIs('automatic-responses','automation')?'open':'' }}>
                 <summary class="nav-label">AUTOMATIZACIÓN</summary>
+                @if($topUser?->hasPermission('gestionar-respuestas-automaticas'))
                 <a class="nav-item {{ request()->routeIs('automatic-responses')?'active':'' }}" href="{{ route('automatic-responses') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-bolt"></use></svg></span><em>Respuestas automáticas</em></a>
+                @endif
+                @if($topUser?->hasPermission('gestionar-flujos'))
                 <a class="nav-item {{ request()->routeIs('automation')?'active':'' }}" href="{{ route('automation') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-flow"></use></svg></span><em>Árbol de decisión</em></a>
+                @endif
             </details>
-            <details class="nav-group" data-compact="CL" {{ request()->routeIs('chat')?'open':'' }}>
-                <summary class="nav-label">CLIENTES</summary>
+            @endif
+            @if($topUser?->hasPermission('ver-chat') || $topUser?->hasPermission('gestionar-plantillas-meta'))
+            <details class="nav-group" data-compact="ME" {{ request()->routeIs('chat', 'meta-message-templates')?'open':'' }}>
+                <summary class="nav-label">MENSAJERÍA</summary>
+                @if($topUser?->hasPermission('ver-chat'))
                 <a class="nav-item {{ request()->routeIs('chat')?'active':'' }}" href="{{ route('chat') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chat"></use></svg></span><em>Chat</em></a>
+                @endif
+                @if($topUser?->hasPermission('gestionar-plantillas-meta'))
+                <a class="nav-item {{ request()->routeIs('meta-message-templates')?'active':'' }}" href="{{ route('meta-message-templates') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Plantillas Meta</em>
+                </a>
+                @endif
             </details>
-            <a class="nav-item {{ request()->routeIs('meta-message-templates')?'active':'' }}" href="{{ route('meta-message-templates') }}" aria-label="Plantillas Meta">
-                <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Plantillas Meta</em>
-            </a>
-            <details class="nav-group" data-compact="AD" {{ request()->routeIs('users.*','roles.*','whatsapp.test-numbers')?'open':'' }}>
+            @endif
+            @if($topUser?->hasPermission('ver-auditoria'))
+            <details class="nav-group" data-compact="RP" {{ request()->routeIs('reports*')?'open':'' }}>
+                <summary class="nav-label">REPORTES</summary>
+                <a class="nav-item {{ request()->routeIs('reports')?'active':'' }}" href="{{ route('reports') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chart"></use></svg></span><em>Gráficas de reportes</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('reports.claims')?'active':'' }}" href="{{ route('reports.claims') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Reclamos y resolución</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('reports.campaigns')?'active':'' }}" href="{{ route('reports.campaigns') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Envíos de campañas</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('reports.stagnation')?'active':'' }}" href="{{ route('reports.stagnation') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-route"></use></svg></span><em>Antigüedad de envíos</em>
+                </a>
+                <a class="nav-item {{ request()->routeIs('reports.audit')?'active':'' }}" href="{{ route('reports.audit') }}">
+                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-shield"></use></svg></span><em>Auditoría operativa</em>
+                </a>
+            </details>
+            @endif
+            @if($topUser?->hasPermission('ver-usuarios') || $topUser?->hasPermission('gestionar-roles') || $topUser?->hasPermission('ver-pagos-y-qr') || $topUser?->hasPermission('gestionar-qr-de-pago'))
+            <details class="nav-group" data-compact="AD" {{ request()->routeIs('users.*','roles.*','whatsapp.test-numbers','payments.*','payment-verifications.*')?'open':'' }}>
                 <summary class="nav-label">ADMINISTRACIÓN</summary>
+                @if($topUser?->hasPermission('ver-usuarios'))
                 <a class="nav-item {{ request()->routeIs('users.index')?'active':'' }}" href="{{ route('users.index') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-users"></use></svg></span><em>Usuarios</em></a>
+                @endif
+                @if($topUser?->hasPermission('gestionar-configuracion'))
                 <a class="nav-item {{ request()->routeIs('whatsapp.test-numbers')?'active':'' }}" href="{{ route('whatsapp.test-numbers') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-phone"></use></svg></span><em>Números de prueba</em></a>
+                @endif
+                @if($topUser?->hasPermission('gestionar-roles'))
                 <a class="nav-item {{ request()->routeIs('roles.index')?'active':'' }}" href="{{ route('roles.index') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-shield"></use></svg></span><em>Roles</em></a>
+                @endif
+                @if($topUser?->hasPermission('ver-pagos-y-qr'))
+                <a class="nav-item {{ request()->routeIs('payments.*') ? 'active' : '' }}" href="{{ route('payments.index') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Pagos y QR</em></a>
+                @endif
+                @if($topUser?->hasPermission('ver-comprobantes'))
+                    <a class="nav-item {{ request()->routeIs('payment-verifications.*') ? 'active' : '' }}" href="{{ route('payment-verifications.index') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-check"></use></svg></span><em>Comprobantes de pago</em></a>
+                @endif
             </details>
+            @endif
+            @if($topUser?->hasPermission('gestionar-configuracion'))
             <details class="nav-group" data-compact="SI" {{ request()->routeIs('settings','tests','audit-log')?'open':'' }}>
                 <summary class="nav-label">SISTEMA</summary>
                 <a class="nav-item {{ request()->routeIs('settings')?'active':'' }}" href="{{ route('settings') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-settings"></use></svg></span><em>Configuraciones</em></a>
                 <a class="nav-item {{ request()->routeIs('tests')?'active':'' }}" href="{{ route('tests') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-check"></use></svg></span><em>Pruebas del sistema</em></a>
                 <a class="nav-item {{ request()->routeIs('audit-log')?'active':'' }}" href="{{ route('audit-log') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-list"></use></svg></span><em>Historial y auditoría</em></a>
             </details>
+            @endif
+            @endif
         </nav>
         <div class="sidebar-bottom">
             <form method="POST" action="{{ route('logout') }}">
@@ -90,8 +185,12 @@
         <header class="topbar">
             <div class="search">⌕ &nbsp; Buscar rastreo, paquetes, envíos...</div>
             <div class="topbar-tools">
-                <livewire:whatsapp-notifications />
-                @php($topUser=auth()->user())
+                @unless($isPaymentOperator)
+                    <livewire:whatsapp-notifications />
+                @endunless
+                @if($topUser?->hasPermission('ver-comprobantes'))
+                    <livewire:payment-proof-notification />
+                @endif
                 <div class="profile">
                     <div class="avatar purple-bg">{{ $topUser ? collect(explode(' ', trim($topUser->name)))->filter()->take(2)->map(fn($part)=>mb_strtoupper(mb_substr($part,0,1)))->join('') : '—' }}</div>
                     <div><strong>{{ $topUser?->name ?? 'Sin sesión' }}</strong><small>{{ $topUser?->email ?? 'Conversa OS' }}</small></div>

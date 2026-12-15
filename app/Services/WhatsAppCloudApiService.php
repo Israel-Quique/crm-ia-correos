@@ -23,7 +23,7 @@ class WhatsAppCloudApiService
         }
 
         $templates = [];
-        $url = "https://graph.facebook.com/{$this->apiVersion()}/{$businessAccountId}/message_templates";
+        $url = $this->graphApiUrl($this->apiVersion()."/{$businessAccountId}/message_templates");
         $query = [
             'limit' => 250,
             'fields' => 'id,name,language,status,category,components,quality_score,previous_quality_score',
@@ -78,7 +78,7 @@ class WhatsAppCloudApiService
         $fileName = basename($fileName ?: $path);
         $apiVersion = $this->apiVersion();
         $sessionResponse = $this->authenticatedClient()->post(
-            "https://graph.facebook.com/{$apiVersion}/{$appId}/uploads",
+            $this->graphApiUrl("{$apiVersion}/{$appId}/uploads"),
             [
                 'file_name' => $fileName,
                 'file_length' => $fileLength,
@@ -112,7 +112,7 @@ class WhatsAppCloudApiService
         $uploadResponse = $this->authenticatedClient()
             ->withHeaders(['file_offset' => '0'])
             ->withBody($contents, $mimeType)
-            ->post("https://graph.facebook.com/{$apiVersion}/{$uploadId}");
+            ->post($this->graphApiUrl("{$apiVersion}/{$uploadId}"));
         if ($uploadResponse->failed()) {
             $errorResponse = $uploadResponse->json();
             $metaMessage = (string) data_get($errorResponse, 'error.message', data_get($errorResponse, 'message', ''));
@@ -208,7 +208,7 @@ class WhatsAppCloudApiService
         }
 
         $response = $this->authenticatedClient()->post(
-            'https://graph.facebook.com/'.$this->apiVersion()."/{$businessAccountId}/message_templates",
+            $this->graphApiUrl($this->apiVersion()."/{$businessAccountId}/message_templates"),
             [
                 'name' => $name,
                 'language' => $language,
@@ -241,7 +241,7 @@ class WhatsAppCloudApiService
 
         $apiVersion = (string) config('services.whatsapp.api_version');
         $metadata = $this->authenticatedClient()
-            ->get("https://graph.facebook.com/{$apiVersion}/{$mediaId}")
+            ->get($this->graphApiUrl("{$apiVersion}/{$mediaId}"))
             ->throw()
             ->json();
         $url = (string) data_get($metadata, 'url', '');
@@ -350,7 +350,7 @@ class WhatsAppCloudApiService
     {
         $this->ensureConfigured(); $to = $this->resolveRecipient(preg_replace('/[^0-9]/', '', $to) ?? '', $testMode);
         if (! is_file($path)) throw new RuntimeException('No se encontró el archivo multimedia.');
-        $media = $this->client()->attach('file', fopen($path, 'r'), basename($path), ['Content-Type' => $mimeType])->post('https://graph.facebook.com/'.config('services.whatsapp.api_version').'/'.config('services.whatsapp.phone_number_id').'/media', ['messaging_product' => 'whatsapp']);
+        $media = $this->client()->attach('file', fopen($path, 'r'), basename($path), ['Content-Type' => $mimeType])->post($this->graphApiUrl($this->apiVersion().'/'.config('services.whatsapp.phone_number_id').'/media'), ['messaging_product' => 'whatsapp']);
         if ($media->failed()) throw new RuntimeException((string) data_get($media->json(), 'error.message', 'No se pudo cargar el archivo en WhatsApp.'));
         $type = str_starts_with($mimeType, 'image/') ? 'image' : (str_starts_with($mimeType, 'video/') ? 'video' : (str_starts_with($mimeType, 'audio/') ? 'audio' : 'document'));
         $body = ['messaging_product' => 'whatsapp', 'to' => $to, 'type' => $type, $type => ['id' => data_get($media->json(), 'id')]];
@@ -372,14 +372,7 @@ class WhatsAppCloudApiService
             throw new RuntimeException('El número de WhatsApp está vacío o no es válido.');
         }
 
-        // Un chat que ya recibió un mensaje de WhatsApp es un destinatario
-        // explícito: responderle no debe redirigirse al número de prueba.
-        $isExistingChat = WhatsAppMessage::query()
-            ->where('phone', $to)
-            ->where('direction', 'inbound')
-            ->exists();
-
-        if (! $testMode || $testNumbers->contains($to) || $isExistingChat) {
+        if (! $testMode || $testNumbers->contains($to)) {
             return ['response' => $this->sendText($to, $text, false, null, $contextMessageId), 'recipient' => $to];
         }
 
@@ -422,6 +415,9 @@ class WhatsAppCloudApiService
                 now()->format('d/m/Y'),
                 now()->format('H:i'),
             ];
+            if ($campaign->promotion_snapshot) {
+                $values[] = (string) data_get($campaign->promotion_snapshot, 'message_parameter', '');
+            }
             $headerImageUrl = $headerImageEncoded !== '' ? (base64_decode($headerImageEncoded, true) ?: '') : '';
             $result = $this->sendTemplate((string) $message->phone, $name, $language, false, array_slice($values, 0, (int) $parameterCount), $headerImageUrl);
         } elseif ($campaign->campaign_type === 'operativa') {
@@ -474,7 +470,17 @@ class WhatsAppCloudApiService
 
     private function endpoint(): string
     {
-        return 'https://graph.facebook.com/'.$this->apiVersion().'/'.config('services.whatsapp.phone_number_id').'/messages';
+        return $this->graphApiUrl($this->apiVersion().'/'.config('services.whatsapp.phone_number_id').'/messages');
+    }
+
+    private function graphApiUrl(string $path): string
+    {
+        $baseUrl = rtrim((string) config('services.whatsapp.graph_url'), '/');
+        if ($baseUrl === '') {
+            throw new RuntimeException('WHATSAPP_GRAPH_API_URL no está configurada.');
+        }
+
+        return $baseUrl.'/'.ltrim($path, '/');
     }
 
     private function apiVersion(): string

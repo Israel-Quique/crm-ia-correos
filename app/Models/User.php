@@ -15,9 +15,26 @@ class User extends Authenticatable
 
     public function roles() { return $this->belongsToMany(Role::class); }
 
+    public function hasRole(string $slug): bool
+    {
+        return $this->roles()->where('slug', $slug)->where('active', true)->exists();
+    }
+
+    public function isPaymentOperator(): bool
+    {
+        return $this->hasRole('operario') && ! $this->hasRole('administrador');
+    }
+
     public function hasPermission(string $permission): bool
     {
-        return $this->roles()->whereHas('permissions', fn ($q) => $q->where('slug', $permission))->exists();
+        if ($this->hasRole('administrador')) {
+            return true;
+        }
+
+        return $this->roles()
+            ->where('active', true)
+            ->whereHas('permissions', fn ($query) => $query->where('slug', $permission))
+            ->exists();
     }
 
     /**

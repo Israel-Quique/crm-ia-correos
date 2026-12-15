@@ -1,7 +1,7 @@
 <div class="content operations-page">
     <div class="welcome">
         <div><h1>Rastreo postal</h1><p>Consulta y sincroniza paquetes nacionales e internacionales desde un solo lugar.</p></div>
-        <div class="tracking-header-actions"><span class="result-count">{{ number_format($this->packageCount) }} paquetes {{ $scope }}</span><button class="primary-btn" type="button" wire:click="openSyncModal">↻ Sincronizar {{ $scope }}</button></div>
+        <div class="tracking-header-actions"><span class="result-count">{{ number_format($this->packageCount) }} paquetes {{ $scope }}</span>@if($canSync)<button class="primary-btn" type="button" wire:click="openSyncModal">↻ Sincronizar {{ $scope }}</button>@endif</div>
     </div>
     <section class="tracking-scope-tabs" role="tablist" aria-label="Ámbito de rastreo">
         <button type="button" role="tab" aria-selected="{{ $scope === 'nacional' ? 'true' : 'false' }}" class="{{ $scope === 'nacional' ? 'is-active' : '' }}" wire:click="$set('scope', 'nacional')">Nacional <small>SIOP</small></button>
@@ -44,7 +44,7 @@
             @endif
         </div>
     </section>
-    @if($syncModalOpen)
+    @if($canSync && $syncModalOpen)
         <div class="tracking-overlay tracking-sync-overlay" wire:key="tracking-sync-modal-{{ $scope }}">
             <section class="card tracking-sync-modal" role="dialog" aria-modal="true" aria-labelledby="tracking-sync-title">
                 <div class="modal-head"><div><h2 id="tracking-sync-title">Sincronizar {{ $scope }}</h2><p>Fuente: {{ $scope === 'nacional' ? 'SIOP' : 'SITRA' }} · Última sincronización: {{ $this->lastSyncAt ? \Illuminate\Support\Carbon::parse($this->lastSyncAt)->format('d/m/Y H:i') : 'Sin sincronizaciones' }}</p></div><button class="modal-close" type="button" wire:click="closeSyncModal" wire:loading.attr="disabled" wire:target="syncNow" aria-label="Cerrar">×</button></div>

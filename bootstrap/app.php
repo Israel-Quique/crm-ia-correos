@@ -4,6 +4,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use App\Http\Middleware\LocalAdmin;
+use App\Http\Middleware\RequirePermission;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -12,7 +13,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->alias(['local.admin' => LocalAdmin::class]);
+        $middleware->alias([
+            'local.admin' => LocalAdmin::class,
+            'permission' => RequirePermission::class,
+        ]);
         $middleware->validateCsrfTokens(except: [
             'webhooks/whatsapp',
             'api/integrations/whatsapp/webhook',

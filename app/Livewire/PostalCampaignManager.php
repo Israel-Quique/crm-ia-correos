@@ -5,9 +5,12 @@ use App\Jobs\SendPostalCampaignMessages;
 use App\Models\PostalPackage;
 use App\Models\PostalCampaign;
 use App\Models\PostalCampaignTemplate;
+use App\Models\Promotion;
 use App\Services\WhatsAppTestNumberRegistry;
 use App\Services\PostalApiSyncService;
 use App\Services\PostalEventPresenter;
+use App\Services\WhatsAppCloudApiService;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -28,6 +31,7 @@ class PostalCampaignManager extends Component
     public bool $modalMode = false;
     public array $selectedEvents=[]; public string $eventFilter=''; public string $scope='nacional'; public string $source='all'; public string $from=''; public string $to=''; public int $limit=50; public string $campaignName='Campana postal'; public int $intervalSeconds=30; public bool $testMode=true; public string $template='Hola {recipient}, tu paquete {tracking_number} esta en estado {current_event}.'; public ?int $editingCampaignId=null; public string $editingCampaignName='';
     public string $campaignType = 'operativa';
+    public string $selectedPromotionId = '';
     public array $metaTemplates = [];
     public array $metaTemplateLanguages = [];
     public array $metaTemplateParameterCounts = [];
@@ -72,7 +76,19 @@ class PostalCampaignManager extends Component
     {
         if ($value === 'promocional') {
             $this->loadMetaTemplates(app(WhatsAppCloudApiService::class));
+        } else {
+            $this->selectedPromotionId = '';
         }
+    }
+
+    public function getAvailablePromotionsProperty()
+    {
+        return Promotion::query()
+            ->where('is_active', true)
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhereDate('starts_at', '<=', today()))
+            ->where(fn ($query) => $query->whereNull('ends_at')->orWhereDate('ends_at', '>=', today()))
+            ->orderBy('name')
+            ->get();
     }
 
     public function mount(string $scope='nacional', bool $modalMode = false): void
@@ -706,6 +722,7 @@ class PostalCampaignManager extends Component
         $rules = [
             'campaignName' => 'required|string|max:120',
             'campaignType' => 'required|in:operativa,promocional',
+            'selectedPromotionId' => 'nullable|integer|exists:promotions,id',
             'from' => 'nullable|date',
             'to' => 'nullable|date|after_or_equal:from',
             'intervalSeconds' => 'required|integer|min:30',
@@ -715,12 +732,37 @@ class PostalCampaignManager extends Component
             $rules['limit'] = 'required|integer|min:0|max:1000';
         }
         $this->validate($rules);
+        $promotion = null;
+        if ($this->selectedPromotionId !== '') {
+            if ($this->campaignType !== 'promocional') {
+                throw ValidationException::withMessages([
+                    'selectedPromotionId' => 'Las promociones solo se pueden asociar a campañas promocionales.',
+                ]);
+            }
+
+            $promotion = Promotion::findOrFail((int) $this->selectedPromotionId);
+            if (
+                ! $promotion->is_active
+                || ($promotion->starts_at && $promotion->starts_at->isAfter(today()))
+                || ($promotion->ends_at && $promotion->ends_at->isBefore(today()))
+            ) {
+                throw ValidationException::withMessages([
+                    'selectedPromotionId' => 'La promoción debe estar activa y vigente para asociarla a una campaña.',
+                ]);
+            }
+        }
+
         if ($this->campaignType === 'promocional') {
             $this->validate(['selectedMetaTemplate' => 'required|string|max:512']);
             $headerFormat = $this->metaTemplateHeaderFormats[$this->selectedMetaTemplate] ?? '';
             $this->validate(['metaHeaderImageUrl' => [$headerFormat === 'IMAGE' ? 'required' : 'nullable', 'url', 'max:2048']]);
             $language = $this->metaTemplateLanguages[$this->selectedMetaTemplate] ?? 'es';
             $parameterCount = $this->metaTemplateParameterCounts[$this->selectedMetaTemplate] ?? 0;
+            if ($promotion && $parameterCount !== 6) {
+                throw ValidationException::withMessages([
+                    'selectedPromotionId' => 'La plantilla aprobada debe tener exactamente seis parámetros; el sexto se usará para la promoción.',
+                ]);
+            }
             $this->template = 'meta:'.$this->selectedMetaTemplate.'|'.$language.'|'.$parameterCount.'|'.base64_encode($this->metaHeaderImageUrl);
         }
         $this->selectedEvents = $this->eventFilter === '' ? [] : [$this->eventFilter];
@@ -738,10 +780,28 @@ class PostalCampaignManager extends Component
             return;
         }
 
+        $promotionSnapshot = $promotion ? [
+            'name' => $promotion->name,
+            'benefit' => $promotion->benefit,
+            'promo_code' => $promotion->promo_code,
+            'starts_at' => $promotion->starts_at?->format('Y-m-d'),
+            'ends_at' => $promotion->ends_at?->format('Y-m-d'),
+            'terms' => $promotion->terms,
+            'message_parameter' => collect([
+                $promotion->name,
+                $promotion->benefit,
+                $promotion->promo_code ? 'Código: '.$promotion->promo_code : null,
+                $promotion->ends_at ? 'Válida hasta: '.$promotion->ends_at->format('d/m/Y') : null,
+                $promotion->terms ? 'Condiciones: '.$promotion->terms : null,
+            ])->filter()->implode(' · '),
+        ] : null;
+
         $campaign = PostalCampaign::create([
             'user_id' => auth()->id(),
             'name' => $this->campaignName,
             'campaign_type' => $this->campaignType,
+            'promotion_id' => $promotion?->id,
+            'promotion_snapshot' => $promotionSnapshot,
             'filters' => [
                 'scope' => $this->scope,
                 'source' => $this->source,

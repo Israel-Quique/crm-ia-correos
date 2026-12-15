@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Models\AutomaticResponse;
+use App\Models\PaymentVerification;
 use App\Models\PostalClaim;
 use App\Models\PostalPackage;
 use App\Models\WhatsAppConversationSetting;
 use App\Models\WhatsAppDecisionTreeSession;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Throwable;
 
 class WhatsAppDecisionTreeService
@@ -72,6 +74,10 @@ class WhatsAppDecisionTreeService
             $session->delete();
 
             return 'Cancelé el flujo. Puedes elegir otra opción: «cotizar», «rastrear» o «hablar con un asesor».';
+        }
+
+        if ($session && $session->flow_key === 'package_data') {
+            return $this->continuePackageDataRequest($session, $message);
         }
 
         // La solicitud de explicación tiene prioridad sobre saludos y sobre
@@ -141,26 +147,368 @@ class WhatsAppDecisionTreeService
         return $this->intent($message, null);
     }
 
+    public function packageDataRequestMessage(string $phone): string
+    {
+        $context = $this->activeQuoteContext($phone);
+        $service = data_get($context, 'verified_quote.service');
+        $service = is_string($service) && trim($service) !== '' ? ' de '.trim($service) : '';
+
+        $message = "Tu pago fue verificado. Para preparar la guía{$service}, por favor envíame todos estos datos en un solo mensaje, completando cada línea:\n\n"
+            ."Nombre remitente:\n"
+            ."Carnet/CI remitente:\n"
+            ."Teléfono remitente:\n"
+            ."Nombre destinatario:\n"
+            ."Teléfono destinatario:\n"
+            ."Contenido:\n"
+            ."Dirección de recojo:\n"
+            ."Dirección de entrega:";
+
+        $quoteDetails = [];
+        $origin = data_get($context, 'origin_name');
+        $destination = data_get($context, 'destination_name');
+        $weight = data_get($context, 'weight');
+
+        if (is_string($origin) && trim($origin) !== '') {
+            $quoteDetails[] = 'origen: '.trim($origin);
+        }
+        if (is_string($destination) && trim($destination) !== '') {
+            $quoteDetails[] = 'destino: '.trim($destination);
+        }
+        if (is_numeric($weight) && (float) $weight > 0) {
+            $quoteDetails[] = 'peso: '.number_format((float) $weight, 2, '.', '').' kg';
+        }
+
+        if ($quoteDetails !== []) {
+            $message .= "\n\nYa tenemos de tu cotización: ".implode(', ', $quoteDetails).'. No es necesario que vuelvas a enviarlos.';
+        }
+
+        return $message;
+    }
+
+    public function beginPackageDataRequest(string $phone, int $paymentVerificationId): void
+    {
+        $phone = $this->normalizePhone($phone);
+        if ($phone === '') {
+            throw new \InvalidArgumentException('El número del cliente no es válido para iniciar la solicitud de datos.');
+        }
+
+        $this->saveSession($phone, 'package_data', 'awaiting_details', [
+            'payment_verification_id' => $paymentVerificationId,
+            'quote' => $this->activeQuoteContext($phone),
+        ]);
+    }
+
+    public function shouldHandlePackageDataRequest(string $phone): bool
+    {
+        $phone = $this->normalizePhone($phone);
+        if ($phone === '') {
+            return false;
+        }
+
+        return WhatsAppDecisionTreeSession::query()
+            ->where('phone', $phone)
+            ->where('flow_key', 'package_data')
+            ->where('step', 'awaiting_details')
+            ->where('expires_at', '>', now())
+            ->exists();
+    }
+
+    public function shouldHandleClaim(string $phone, string $message): bool
+    {
+        $phone = $this->normalizePhone($phone);
+        if ($phone === '' || trim($message) === '') {
+            return false;
+        }
+
+        $session = WhatsAppDecisionTreeSession::query()->where('phone', $phone)->first();
+        if ($session
+            && $session->flow_key === 'claim'
+            && ($session->expires_at === null || $session->expires_at->isFuture())) {
+            return true;
+        }
+
+        return $this->intent($message, null) === 'claim';
+    }
+
+    private function continuePackageDataRequest(WhatsAppDecisionTreeSession $session, string $message): string
+    {
+        $details = [
+            ...(is_array(data_get($session->context, 'collected_details'))
+                ? data_get($session->context, 'collected_details')
+                : []),
+            ...$this->parsePackageData($message),
+        ];
+
+        if (count($details) === 7
+            && ! filled($details['pickup_address'] ?? null)
+            && count(preg_split('/\R/u', trim($message)) ?: []) === 1
+            && ! str_contains($message, ':')
+            && ! $this->isGreeting($message)
+            && ! $this->isMenuRequest($message)) {
+            $details['pickup_address'] = trim($message);
+        }
+
+        $requiredFields = [
+            'sender_name',
+            'sender_carnet',
+            'sender_phone',
+            'recipient_name',
+            'recipient_phone',
+            'content',
+            'pickup_address',
+            'delivery_address',
+        ];
+        $missingFields = array_values(array_filter(
+            $requiredFields,
+            fn (string $field): bool => ! filled($details[$field] ?? null),
+        ));
+
+        if ($missingFields !== []) {
+            $session = $this->saveSession(
+                $session->phone,
+                'package_data',
+                'awaiting_details',
+                [
+                    ...($session->context ?? []),
+                    'collected_details' => $details,
+                ],
+            );
+            $missingLabels = [
+                'sender_name' => 'nombre del remitente',
+                'sender_carnet' => 'carnet/CI del remitente',
+                'sender_phone' => 'teléfono del remitente',
+                'recipient_name' => 'nombre del destinatario',
+                'recipient_phone' => 'teléfono del destinatario',
+                'content' => 'contenido del paquete',
+                'pickup_address' => 'dirección de recojo',
+                'delivery_address' => 'dirección de entrega',
+            ];
+            $missing = implode(', ', array_map(
+                fn (string $field): string => $missingLabels[$field],
+                $missingFields,
+            ));
+
+            return 'Pude identificar y guardar parte de la información. Para continuar, solo me falta: '.$missing
+                .". Envíame ese dato; no necesitas repetir los que ya mandaste.";
+        }
+
+        $verificationId = (int) data_get($session->context, 'payment_verification_id');
+        $verification = PaymentVerification::query()->findOrFail($verificationId);
+        $verification->forceFill([
+            'customer_package_data' => [
+                ...$details,
+                'quote' => data_get($session->context, 'quote', []),
+            ],
+        ])->save();
+        $session->delete();
+
+        return 'Gracias, recibimos tus datos. Un operador los revisará y continuará con la creación de tu paquete. Si falta información, te contactaremos.';
+    }
+
+    private function parsePackageData(string $message): array
+    {
+        $labels = [
+            'nombre remitente' => 'sender_name',
+            'nombre del remitente' => 'sender_name',
+            'nombre completo remitente' => 'sender_name',
+            'nombre completo del remitente' => 'sender_name',
+            'nombre quien envia' => 'sender_name',
+            'nombre de quien envia' => 'sender_name',
+            'nombre del que envia' => 'sender_name',
+            'carnet ci remitente' => 'sender_carnet',
+            'carnet ci del remitente' => 'sender_carnet',
+            'ci remitente' => 'sender_carnet',
+            'ci del remitente' => 'sender_carnet',
+            'carnet remitente' => 'sender_carnet',
+            'carnet del remitente' => 'sender_carnet',
+            'carnet de identidad' => 'sender_carnet',
+            'mi carnet' => 'sender_carnet',
+            'mi ci' => 'sender_carnet',
+            'mi documento' => 'sender_carnet',
+            'cedula' => 'sender_carnet',
+            'documento de identidad' => 'sender_carnet',
+            'cedula de identidad del remitente' => 'sender_carnet',
+            'telefono remitente' => 'sender_phone',
+            'telefono del remitente' => 'sender_phone',
+            'celular remitente' => 'sender_phone',
+            'celular del remitente' => 'sender_phone',
+            'mi telefono' => 'sender_phone',
+            'mi celular' => 'sender_phone',
+            'mi numero' => 'sender_phone',
+            'contacto del remitente' => 'sender_phone',
+            'nombre destinatario' => 'recipient_name',
+            'nombre del destinatario' => 'recipient_name',
+            'nombre completo destinatario' => 'recipient_name',
+            'nombre completo del destinatario' => 'recipient_name',
+            'persona que recibe' => 'recipient_name',
+            'nombre de quien recibe' => 'recipient_name',
+            'nombre del receptor' => 'recipient_name',
+            'para' => 'recipient_name',
+            'recibe' => 'recipient_name',
+            'telefono destinatario' => 'recipient_phone',
+            'telefono del destinatario' => 'recipient_phone',
+            'celular destinatario' => 'recipient_phone',
+            'celular del destinatario' => 'recipient_phone',
+            'telefono de quien recibe' => 'recipient_phone',
+            'celular de quien recibe' => 'recipient_phone',
+            'contacto del destinatario' => 'recipient_phone',
+            'su telefono' => 'recipient_phone',
+            'su celular' => 'recipient_phone',
+            'su numero' => 'recipient_phone',
+            'contenido' => 'content',
+            'contenido del paquete' => 'content',
+            'detalle del contenido' => 'content',
+            'que contiene' => 'content',
+            'articulo' => 'content',
+            'producto' => 'content',
+            'direccion recojo' => 'pickup_address',
+            'direccion de recojo' => 'pickup_address',
+            'direccion para recojo' => 'pickup_address',
+            'domicilio de recojo' => 'pickup_address',
+            'direccion donde recoger' => 'pickup_address',
+            'punto de recogida' => 'pickup_address',
+            'direccion entrega' => 'delivery_address',
+            'direccion de entrega' => 'delivery_address',
+            'direccion para entrega' => 'delivery_address',
+            'domicilio de entrega' => 'delivery_address',
+            'sucursal de entrega' => 'delivery_address',
+            'agencia de entrega' => 'delivery_address',
+            'punto de entrega' => 'delivery_address',
+        ];
+        $details = [];
+
+        $clauses = preg_split(
+            '/(?:\R|;)\s*|,\s*(?=(?:mi nombre|nombre|soy|yo soy|me llamo|mi carnet|mi ci|mi c[eé]dula|mi documento|carnet|ci\b|c[eé]dula|documento|mi tel[eé]fono|mi celular|mi n[uú]mero|tel[eé]fono|celular|n[uú]mero|contacto|el paquete|el env[ií]o|la encomienda|va hacia|va para|destinatario|su tel[eé]fono|su celular|su n[uú]mero|contiene|lleva|contenido|direcci[oó]n|domicilio|recoger|recojo|agencia|sucursal|oficina|entregar|entrega|punto de)\b)/iu',
+            $message,
+        ) ?: [];
+
+        foreach ($clauses as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+
+            $normalizedLine = trim(preg_replace(
+                '/[^a-z0-9]+/',
+                ' ',
+                Str::ascii(mb_strtolower($line)),
+            ) ?? '');
+
+            if (str_contains($line, ':')) {
+                [$label, $value] = explode(':', $line, 2);
+                $normalizedLabel = trim(preg_replace(
+                    '/[^a-z0-9]+/',
+                    ' ',
+                    Str::ascii(mb_strtolower(trim($label))),
+                ) ?? '');
+                $field = $labels[$normalizedLabel] ?? null;
+                if ($field !== null && trim($value) !== '') {
+                    $details[$field] = trim($value);
+                    continue;
+                }
+            }
+
+            if (preg_match('/^(?:(?:mi\s+)?nombre(?: completo)?\s+es|soy|yo soy|me llamo|nombre (?:completo )?(?:del )?remitente|quien envia|de quien envia|el que envia)\s*:?\s*(.+)$/iu', $line, $matches) === 1) {
+                $details['sender_name'] = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^(?:mi\s+)?(?:carnet(?: de identidad)?|c[eé]dula(?: de identidad)?|ci|documento(?: de identidad)?)(?:\s+(?:de|del)?\s*remitente)?\s*(?:es\s*)?:?\s*([a-z0-9-]+)/iu', $line, $matches) === 1) {
+                $details['sender_carnet'] = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^(?:(?:mi|su)\s+)?(?:n[uú]mero|tel[eé]fono|celular|contacto)\b/u', $normalizedLine) === 1
+                && preg_match('/(\+?[\d][\d\s-]{5,})$/u', $line, $matches) === 1) {
+                $phone = preg_replace('/\D+/', '', $matches[1]) ?? '';
+                $explicitSender = str_contains($normalizedLine, 'remitente')
+                    || preg_match('/^mi (?:numero|telefono|celular|contacto)\b/u', $normalizedLine) === 1;
+                $explicitRecipient = str_contains($normalizedLine, 'destinatario')
+                    || str_contains($normalizedLine, 'receptor')
+                    || str_contains($normalizedLine, 'quien recibe')
+                    || preg_match('/^su (?:numero|telefono|celular|contacto)\b/u', $normalizedLine) === 1
+                    || preg_match('/^(?:numero|telefono|celular|contacto) (?:de|del) (?!remitente\b)/u', $normalizedLine) === 1
+                    || isset($details['recipient_name']);
+                $isSenderPhone = $explicitSender || (! $explicitRecipient && ! isset($details['sender_phone']));
+                $details[$isSenderPhone ? 'sender_phone' : 'recipient_phone'] = $phone;
+                continue;
+            }
+
+            if (preg_match('/^(?:va hacia|va para|dirigido a|destinatario(?:\s+es)?|nombre (?:del )?destinatario|persona que recibe|nombre de quien recibe|nombre del receptor|el paquete es para|el paquete va dirigido a|el envio es para|el envio va para|el envio va dirigido a|la encomienda es para|va a nombre de|a nombre de|se envia a|recibe|es para|para)\s*:?\s*(.+)$/iu', $line, $matches) === 1) {
+                $details['recipient_name'] = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^(?:contiene|lleva|contenido(?: del paquete)?|que contiene|articulo|producto|en el paquete hay)\s*:?\s*(.+)$/iu', $line, $matches) === 1) {
+                $details['content'] = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^(?:direccion (?:de|para) recojo|domicilio de recojo|direccion donde recoger|punto de recogida|recoger(?:lo)? en|recojo en|pasar a recoger en|retirar en)\s*:?\s*(.+)$/iu', $line, $matches) === 1) {
+                $details['pickup_address'] = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^(?:direccion (?:de|para) entrega|domicilio de entrega|sucursal de entrega|agencia de entrega|punto de entrega|entregar en|entrega en|destino)\s*:?\s*(.+)$/iu', $line, $matches) === 1) {
+                $details['delivery_address'] = trim($matches[1]);
+                continue;
+            }
+
+            if (preg_match('/^(agencia(?: de correos)?|sucursal(?: de correos)?|oficina(?: de correos)?)(?:\s+de)?\s*:?\s*(.+)$/iu', $line, $matches) === 1) {
+                $location = mb_convert_case(trim($matches[2]), MB_CASE_TITLE, 'UTF-8');
+                $details['delivery_address'] = str_starts_with($normalizedLine, 'sucursal')
+                    ? 'Sucursal de Correos '.$location
+                    : 'Agencia de Correos '.$location;
+                continue;
+            }
+
+            if ($normalizedLine === 'direccion de recojo' || $normalizedLine === 'direccion de entrega') {
+                continue;
+            }
+        }
+
+        return $details;
+    }
+
+    private function activeQuoteContext(string $phone): array
+    {
+        $phone = $this->normalizePhone($phone);
+
+        $session = WhatsAppDecisionTreeSession::query()
+            ->where('phone', $phone)
+            ->where('flow_key', 'quote')
+            ->where('expires_at', '>', now())
+            ->first();
+
+        return $session?->context ?? [];
+    }
+
     private function intent(string $message, ?AutomaticResponse $response): ?string
     {
         $normalized = $this->normalizeText($message);
 
-        if ($this->claimCategory($message) !== null) {
+        if ($this->detectClaimCategory($message) !== null) {
             return 'claim';
         }
 
-        $hasPackageDetails = preg_match('/\b(detall\w*|informaci[oó]n|datos|nombre|consulta\w*|averiguar|saber|estado|ubicaci[oó]n|rastreo|rastrear|seguimiento)\b/u', $normalized) === 1
-            && preg_match('/\b(paquet\w*|env[ií]o|gu[ií]a)\b/u', $normalized) === 1;
+        $hasPackageDetails = preg_match('/\b(detall\w*|informacion|dato\w*|nombre|consult\w*|averigu\w*|sab\w*|estado|ubic\w*|rastrea\w*|seguimiento|localiz\w*|verific\w*|revis\w*|actualiz\w*|movimient\w*|novedad\w*|que paso|como esta|como va)\b/u', $normalized) === 1
+            && preg_match('/\b(paquet\w*|envio|guia|encomiend\w*|carta|sobre)\b/u', $normalized) === 1;
+        if ($hasPackageDetails
+            && preg_match('/\b(?:a que nombre|a nombre de quien|quien esta registrad[oa])\b/u', $normalized) === 1) {
+            return 'tracking';
+        }
+
         if (in_array($response?->type, ['quote', 'tracking'], true)) {
             return $response->type;
         }
 
-        $hasPackageDetails = preg_match('/\b(detall\w*|informaci[oÃ³]n|datos|nombre|consulta\w*|averiguar|saber|estado|ubicaci[oÃ³]n|rastreo|rastrear|seguimiento)\b/u', $normalized) === 1
-            && preg_match('/\b(paquet\w*|env[iÃ­]o|gu[iÃ³]a)\b/u', $normalized) === 1;
-
         $hasShippingVerb = preg_match('/\b(mand\w*|envi\w*|despach\w*)\b/u', $normalized) === 1;
-        $hasShipmentNoun = preg_match('/\b(paquet\w*|envio|carta|sobre)\b/u', $normalized) === 1;
-        if (preg_match('/\b(cotiz\w*|precio|tarifa|cuanto cuesta|por cuanto)\b/u', $normalized) === 1
+        $hasShipmentNoun = preg_match('/\b(paquet\w*|envio|encomiend\w*|carta|sobre)\b/u', $normalized) === 1;
+        if ($this->isPackageCreationRequest($message)) {
+            return 'quote';
+        }
+
+        if (preg_match('/\b(cotiz\w*|precio|tarifa|cuanto (?:cuesta|sale|vale|cost\w*|cobra)|por cuanto)\b/u', $normalized) === 1
             || ($hasShippingVerb && $hasShipmentNoun && ! $hasPackageDetails)) {
             return 'quote';
         }
@@ -169,7 +517,7 @@ class WhatsAppDecisionTreeService
             return 'tracking';
         }
 
-        if (preg_match('/\b(rastre\w*|seguimiento|ubicacion|donde esta|estado de mi paquete|estado del paquete)\b/u', $normalized) === 1) {
+        if (preg_match('/\b(rastre\w*|seguimiento|ubic\w*|donde (?:esta|va|se encuentra)|estado de mi (?:paquete|envio|guia)|estado del (?:paquete|envio|seguimiento))\b/u', $normalized) === 1) {
             return 'tracking';
         }
 
@@ -308,6 +656,15 @@ class WhatsAppDecisionTreeService
         $context = $session->context ?? [];
 
         switch ($session->step) {
+            case 'quote_payment':
+                if (! $this->isAffirmative($message) && ! $this->isPackageCreationRequest($message)) {
+                    $session->delete();
+                    return 'De acuerdo. La cotización queda cancelada. Escribe «cotizar» cuando quieras calcular otro envío.';
+                }
+
+                $this->saveSession($session->phone, 'quote', 'quote_payment', $context);
+                return $this->paymentInstructions($context);
+
             case 'quote_scope':
                 $selection = $this->parseQuoteChoice($message);
                 if ($selection === null) {
@@ -625,10 +982,16 @@ class WhatsAppDecisionTreeService
         $originName = $context['origin_name']
             ?? (isset($context['origin']) ? $this->nationalDestinationName((string) $context['origin']) : null);
         $originLabel = $originName ? " desde {$originName}" : '';
-        $session->delete();
+        $context['verified_quote'] = [
+            'price' => $price,
+            'currency' => $currency,
+            'service' => $serviceName,
+            'destination' => $destinationName,
+        ];
+        $this->saveSession($session->phone, 'quote', 'quote_payment', $context);
 
         return sprintf(
-            'La tarifa verificada de %s para %s kg%s con destino a %s es %s %s. Escribe «cotizar» para otra cotización o «rastrear» para consultar una guía.',
+            'La tarifa verificada de %s para %s kg%s con destino a %s es %s %s. ¿Deseas realizar el pago mediante QR? Responde «sí» para recibirlo. El pago será verificado por un administrador antes de confirmar el envío.',
             $serviceName,
             $weight,
             $originLabel,
@@ -636,6 +999,15 @@ class WhatsAppDecisionTreeService
             $currencyLabel,
             number_format($price, 2, '.', ''),
         );
+    }
+
+    private function paymentInstructions(array $context): string
+    {
+        $quote = $context['verified_quote'] ?? [];
+        $amount = number_format((float) ($quote['price'] ?? 0), 2, '.', '');
+        $currency = (($quote['currency'] ?? 'BOB') === 'BOB') ? 'Bs' : (string) ($quote['currency'] ?? 'BOB');
+
+        return "Solicitud de pago registrada para {$currency} {$amount}. Te envío el QR oficial. Después de realizar el pago, envía el comprobante por este chat para poder continuar con la preparación de tu paquete. El pago quedará pendiente de verificación y el envío no se confirmará hasta que un administrador lo revise.";
     }
 
     private function startTracking(string $phone, string $message, ?AutomaticResponse $response): string
@@ -657,15 +1029,23 @@ class WhatsAppDecisionTreeService
 
     private function startClaim(string $phone, string $message): string
     {
-        $category = $this->claimCategory($message);
+        $category = $this->detectClaimCategory($message);
+        $scope = $this->detectClaimScope($message);
         $tracking = $this->trackingNumber($message);
-        $context = array_filter(['category' => $category, 'tracking_number' => $tracking], fn ($value) => $value !== null);
-        $step = $category === null ? 'claim_category' : ($tracking === null ? 'claim_tracking' : 'claim_description');
+        $context = array_filter([
+            'category' => $category,
+            'scope' => $scope,
+            'tracking_number' => $tracking,
+        ], fn ($value) => $value !== null);
+        $step = $category === null
+            ? 'claim_category'
+            : ($scope === null ? 'claim_scope' : ($tracking === null ? 'claim_tracking' : 'claim_description'));
         $this->saveSession($phone, 'claim', $step, $context);
 
         return match ($step) {
             'claim_category' => "Entiendo tu preocupación. ¿Qué ocurrió con el paquete?\n1. Demora\n2. Paquete dañado o abierto\n3. Pérdida o no recibido\n4. Faltante\n5. Entrega incorrecta\n6. Otro",
-            'claim_tracking' => '¿Cuál es el número completo de guía? Si no lo tienes, responde «sin guía».',
+            'claim_scope' => '¿El envío es nacional o internacional?',
+            'claim_tracking' => $this->claimTrackingPrompt($scope),
             default => 'Descríbeme brevemente lo ocurrido para registrar el reclamo y darle seguimiento.',
         };
     }
@@ -674,16 +1054,44 @@ class WhatsAppDecisionTreeService
     {
         $context = $session->context ?? [];
         if ($session->step === 'claim_category') {
-            $category = $this->claimCategory($message);
+            $category = $this->detectClaimCategory($message);
             if ($category === null) return 'Indica una opción: demora, daño, pérdida, faltante, entrega incorrecta u otro.';
             $context['category'] = $category;
-            $this->saveSession($session->phone, 'claim', 'claim_tracking', $context);
-            return '¿Cuál es el número completo de guía? Si no lo tienes, responde «sin guía».';
+            $scope = $this->detectClaimScope($message);
+            if ($scope !== null) {
+                $context['scope'] = $scope;
+                $nextStep = isset($context['tracking_number']) ? 'claim_description' : 'claim_tracking';
+                $this->saveSession($session->phone, 'claim', $nextStep, $context);
+                return $nextStep === 'claim_tracking'
+                    ? $this->claimTrackingPrompt($scope)
+                    : 'Descríbeme brevemente lo ocurrido para registrar el reclamo y darle seguimiento.';
+            }
+            $this->saveSession($session->phone, 'claim', 'claim_scope', $context);
+            return '¿El envío es nacional o internacional?';
+        }
+        if ($session->step === 'claim_scope') {
+            $scope = $this->detectClaimScope($message);
+            if ($scope === null) return 'Indica si el envío es nacional o internacional.';
+            $context['scope'] = $scope;
+            $nextStep = isset($context['tracking_number']) ? 'claim_description' : 'claim_tracking';
+            $this->saveSession($session->phone, 'claim', $nextStep, $context);
+            return $nextStep === 'claim_tracking'
+                ? $this->claimTrackingPrompt($scope)
+                : 'Descríbeme brevemente lo ocurrido para registrar el reclamo y darle seguimiento.';
         }
         if ($session->step === 'claim_tracking') {
+            $scope = $context['scope'] ?? null;
+            if (! in_array($scope, ['nacional', 'internacional'], true)) {
+                $this->saveSession($session->phone, 'claim', 'claim_scope', $context);
+                return '¿El envío es nacional o internacional?';
+            }
             $tracking = $this->trackingNumber($message);
-            if ($tracking === null && !preg_match('/\b(sin|no tengo|no cuento)\b/u', $this->normalizeText($message))) {
-                return 'No reconocí la guía. Envíala completa o responde «sin guía» para continuar.';
+            $withoutTracking = preg_match('/\b(sin|no tengo|no cuento)\b/u', $this->normalizeText($message)) === 1;
+            if ($tracking === null && $scope === 'nacional') {
+                return 'Los envíos nacionales siempre tienen guía. Envíame el número completo para continuar.';
+            }
+            if ($tracking === null && ! $withoutTracking) {
+                return 'No reconocí la guía. Envíala completa'.($scope === 'internacional' ? ' o responde «sin guía» para continuar.' : '.');
             }
             if ($tracking !== null) $context['tracking_number'] = $tracking;
             $this->saveSession($session->phone, 'claim', 'claim_description', $context);
@@ -696,6 +1104,7 @@ class WhatsAppDecisionTreeService
             'claim_number' => $this->nextClaimNumber(),
             'customer_name' => 'Cliente WhatsApp',
             'customer_phone' => $session->phone,
+            'scope' => $context['scope'] ?? null,
             'tracking_number' => $context['tracking_number'] ?? null,
             'postal_package_id' => isset($context['tracking_number']) ? PostalPackage::whereRaw('upper(trim(tracking_number)) = ?', [$context['tracking_number']])->value('id') : null,
             'category' => $context['category'] ?? 'other',
@@ -704,19 +1113,40 @@ class WhatsAppDecisionTreeService
             'description' => $description,
         ]);
         $session->delete();
-        WhatsAppConversationSetting::query()->updateOrCreate(['phone' => $session->phone], ['mode' => 'manual']);
         return "Registré tu reclamo {$claim->claim_number}. Un asesor revisará el caso y continuará el seguimiento. Conserva tu número de guía y cualquier comprobante del envío.";
     }
 
-    private function claimCategory(string $message): ?string
+    public function detectClaimScope(string $message): ?string
     {
         $text = $this->normalizeText($message);
+
         return match (true) {
-            preg_match('/\b(danad|roto|abiert|averi|expoliad)\w*/u', $text) === 1 => 'damage',
-            preg_match('/\b(perdid|extravi|no lleg|nunca lleg|desaparec)\w*/u', $text) === 1 => 'loss',
-            preg_match('/\b(faltant|incomplet|falt[ao])\w*/u', $text) === 1 => 'missing',
-            preg_match('/\b(entregad[oa].*(?:no|otra)|direcci[oó]n incorrecta|recibio otra)\b/u', $text) === 1 => 'wrong_delivery',
-            preg_match('/\b(demor|retras|tard|esperando|meses|dias sin)\w*/u', $text) === 1 => 'delay',
+            preg_match('/\b(internacional|exterior|extranjero)\b/u', $text) === 1 => 'internacional',
+            preg_match('/\b(nacional|dentro de bolivia)\b/u', $text) === 1 => 'nacional',
+            default => null,
+        };
+    }
+
+    public function claimTrackingPrompt(?string $scope): string
+    {
+        return $scope === 'internacional'
+            ? 'Envíame el número de guía internacional. Si tu envío no tiene guía, responde «sin guía».'
+            : 'Envíame el número completo de guía nacional para continuar con el reclamo.';
+    }
+
+    public function detectClaimCategory(string $message): ?string
+    {
+        if ($this->isGreeting($message)) {
+            return null;
+        }
+
+        $text = $this->normalizeText($message);
+        return match (true) {
+            preg_match('/\b(danad|roto|abiert|averia\w*|expoliad|mojad|humed|aplast|quebrad|golpead|abollad|manipulad)\w*/u', $text) === 1 => 'damage',
+            preg_match('/\b(demor|retras|tard[oa]|tardanz|esper|mes(?:es)?|dias sin|mucho tiempo|muchas semanas|varios dias|varias semanas|sin lleg|todavia no lleg|aun no lleg|sin actualiz|sin movimient|no se mueve|no se actualiz|parad[oa]|estancad[oa])\w*/u', $text) === 1 => 'delay',
+            preg_match('/\b(entregad[oa].*(?:no|otra|recib)|entregaron.*(?:otra|equivocad)|direccion (?:incorrecta|equivocada)|recibio otra|dejaron.{0,30}(?:otra casa|otro domicilio|otra direccion|otra sucursal)|dieron.{0,30}otra persona|paquete equivocado)\b/u', $text) === 1 => 'wrong_delivery',
+            preg_match('/\b(faltant|incomplet|falt[ao]|no vino todo|no lleg\w*.*(?:completo|todo|parte)|falta parte)\w*/u', $text) === 1 => 'missing',
+            preg_match('/\b(perdid|extravi|no lleg|nunca lleg|desaparec|no recib|nunca recib|no aparece|sin rastro)\w*/u', $text) === 1 => 'loss',
             preg_match('/\b(reclamo|queja|inconform|problema con|denuncia)\w*/u', $text) === 1 => 'other',
             default => null,
         };
@@ -845,7 +1275,7 @@ class WhatsAppDecisionTreeService
         ]);
 
         if ($friendlyStatus === null) {
-            return "📦 No encontré movimientos registrados para el paquete con guía {$number}; todavía no puedo confirmar su último estado. Comunícate al ".config('services.postal.support_phone', '64229403')." para más información.\n¿Deseas rastrear otro paquete? Responde sí o no.";
+            return "📦 No encontré movimientos registrados para el paquete con guía {$number}; su clasificación es «Sin movimientos o sin clasificación confiable». Comunícate al ".config('services.postal.support_phone', '64229403')." para más información.\n¿Deseas rastrear otro paquete? Responde sí o no.";
         }
 
         $packageStatus = $presenter->packageStatus($friendlyStatus);
@@ -1190,6 +1620,15 @@ class WhatsAppDecisionTreeService
     private function isAffirmative(string $message): bool
     {
         return preg_match('/^\s*(si|claro|continuar|ok|de acuerdo|1)\b/u', $this->normalizeText($message)) === 1;
+    }
+
+    private function isPackageCreationRequest(string $message): bool
+    {
+        $normalized = $this->normalizeText($message);
+        $hasCreationVerb = preg_match('/\b(cre\w*|gener\w*|solicit\w*|prepar\w*|registr\w*|hac\w*)\b/u', $normalized) === 1;
+        $hasGuideNoun = preg_match('/\b(guia|paquet\w*|envio|encomiend\w*|carta|sobre)\b/u', $normalized) === 1;
+
+        return $hasCreationVerb && $hasGuideNoun;
     }
 
     private function isCancellation(string $message): bool

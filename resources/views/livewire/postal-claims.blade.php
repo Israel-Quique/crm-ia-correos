@@ -4,7 +4,6 @@
             <h1>Reclamos registrados</h1>
             <p>Consulta, filtra y actualiza el estado de los reclamos postales.</p>
         </div>
-        <a class="primary-btn" href="{{ route('postal-claims.create') }}">＋ Crear nuevo reclamo</a>
     </div>
 
     @if(session('claimNotice'))
@@ -42,7 +41,7 @@
         </div>
 
         <div class="table-wrap">
-            <table class="operations-table">
+            <table class="operations-table claims-table">
                 <thead>
                     <tr>
                         <th>Reclamo</th>
@@ -64,12 +63,13 @@
                             <td>
                                 {{ $claim->customer_name }}<br>
                                 <small>{{ $claim->tracking_number ?: 'Sin guía' }}</small>
+                                <small>{{ ['nacional' => 'Nacional', 'internacional' => 'Internacional'][$claim->scope] ?? 'Tipo sin especificar' }}</small>
                             </td>
                             <td>{{ ['delay'=>'Demora','damage'=>'Paquete dañado','loss'=>'Pérdida','missing'=>'Faltante','wrong_delivery'=>'Entrega incorrecta','other'=>'Otro'][$claim->category] ?? $claim->category }}</td>
                             <td><span class="claim-pill priority-{{ $claim->priority }}">{{ ['low'=>'Baja','normal'=>'Normal','high'=>'Alta','urgent'=>'Urgente'][$claim->priority] ?? $claim->priority }}</span></td>
                             <td><span class="claim-pill status-{{ $claim->status }}">{{ ['open'=>'Abierto','in_progress'=>'En gestión','resolved'=>'Resuelto','closed'=>'Cerrado'][$claim->status] ?? $claim->status }}</span></td>
                             <td class="claim-date">{{ $claim->created_at->format('d/m/Y') }}</td>
-                            <td><button class="secondary-btn claim-edit" wire:click="edit({{ $claim->id }})">Editar reclamo</button></td>
+                            <td><button class="secondary-btn claim-edit" aria-label="Editar reclamo {{ $claim->claim_number }}" wire:click="edit({{ $claim->id }})">Editar</button></td>
                         </tr>
                     @empty
                         <tr>

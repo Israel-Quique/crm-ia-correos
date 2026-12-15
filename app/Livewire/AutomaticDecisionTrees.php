@@ -23,7 +23,7 @@ class AutomaticDecisionTrees extends Component
     private const MAX_SIMULATOR_INPUT = 2000;
     private const MAX_SIMULATOR_MESSAGES = 24;
     private const MAX_SIMULATOR_CONTEXT_TEXT = 500;
-    private const ALLOWED_SIMULATOR_NODES = ['root', 'quote_scope', 'quote_service', 'quote_origin', 'quote_destination', 'quote_weight', 'quote_oversize', 'quote_mode', 'quote_dimensions', 'quote_terminal', 'tracking_number', 'tracking_scope', 'tracking_terminal', 'claim_category', 'claim_tracking', 'claim_description', 'claim_terminal'];
+    private const ALLOWED_SIMULATOR_NODES = ['root', 'quote_scope', 'quote_service', 'quote_origin', 'quote_destination', 'quote_weight', 'quote_oversize', 'quote_mode', 'quote_dimensions', 'quote_terminal', 'tracking_number', 'tracking_scope', 'tracking_terminal', 'claim_category', 'claim_scope', 'claim_tracking', 'claim_description', 'claim_terminal'];
     private const FLOWS = [
         'quote' => [
             'setting' => 'automatic_decision_flow_quote',
@@ -72,19 +72,52 @@ class AutomaticDecisionTrees extends Component
             return true;
         }
         $response = app(AutomaticResponseMatcher::class)->match($message);
-        $intent = in_array($response?->type, ['quote', 'tracking'], true)
-            ? $response->type
-            : app(WhatsAppDecisionTreeService::class)->detectIntent($message);
+        $detectedIntent = app(WhatsAppDecisionTreeService::class)->detectIntent($message);
+        $intent = $detectedIntent === 'claim'
+            ? 'claim'
+            : (in_array($response?->type, ['quote', 'tracking'], true) ? $response->type : $detectedIntent);
 
         if ($intent === 'claim') {
             $this->simulatorContext = ['flow' => 'claim'];
+            $decisionTree = app(WhatsAppDecisionTreeService::class);
+            $category = $decisionTree->detectClaimCategory($message);
+            $scope = $decisionTree->detectClaimScope($message);
+            $tracking = app(PostalTrackingNumberParser::class)->extract($message);
+            if ($category !== null) {
+                $this->simulatorContext['category'] = $category;
+            }
+            if ($scope !== null) {
+                $this->simulatorContext['scope'] = $scope;
+            }
+            if ($tracking !== null) {
+                $this->simulatorContext['tracking_number'] = $tracking;
+            }
+            $node = $category === null
+                ? 'claim_category'
+                : ($scope === null ? 'claim_scope' : ($tracking === null ? 'claim_tracking' : 'claim_description'));
+            $nodeLabel = match ($node) {
+                'claim_category' => 'DECISION NODE · MOTIVO DEL RECLAMO',
+                'claim_scope' => 'DECISION NODE · NACIONAL O INTERNACIONAL',
+                'claim_tracking' => 'DECISION NODE · GUÍA DEL RECLAMO',
+                default => 'DECISION NODE · DESCRIPCIÓN DEL CASO',
+            };
             $this->simulatorMessages[] = [
                 'speaker' => 'bot',
-                'node' => 'DECISION NODE · MOTIVO DEL RECLAMO',
-                'text' => 'Entiendo tu preocupación. ¿Qué ocurrió: demora, daño, pérdida, faltante, entrega incorrecta u otro problema?',
+                'node' => $nodeLabel,
+                'text' => match ($node) {
+                    'claim_category' => 'Entiendo tu preocupación. ¿Qué ocurrió: demora, daño, pérdida, faltante, entrega incorrecta u otro problema?',
+                    'claim_scope' => '¿El envío es nacional o internacional?',
+                    'claim_tracking' => $decisionTree->claimTrackingPrompt($scope),
+                    'claim_description' => 'Descríbeme brevemente lo ocurrido para registrar el reclamo y darle seguimiento.',
+                },
             ];
-            $this->setSimulatorNode('claim_category', 'DECISION NODE · MOTIVO DEL RECLAMO');
-            $this->simulatorPlaceholder = 'Ejemplo: mi paquete llegó dañado...';
+            $this->setSimulatorNode($node, $nodeLabel);
+            $this->simulatorPlaceholder = match ($node) {
+                'claim_category' => 'Ejemplo: mi paquete lleva tiempo sin llegar...',
+                'claim_scope' => 'Nacional o internacional',
+                'claim_tracking' => $scope === 'internacional' ? 'Número de guía o sin guía' : 'Ejemplo: NA123456789',
+                default => 'Cuéntame qué pasó...',
+            };
             return true;
         }
 
@@ -442,7 +475,9 @@ class AutomaticDecisionTrees extends Component
         $this->simulatorMessages[] = ['speaker' => 'client', 'node' => null, 'text' => $display];
         $normalized = $this->normalizeSimulatorText($value);
 
-        $trackingIntent = preg_match('/\b(detall\w*|informaci[oó]n|datos|nombre|consulta\w*|averiguar|saber|rastrea\w*|seguimiento|estado|ubicaci[oó]n)\b/u', $normalized) === 1
+        $detectedIntent = app(WhatsAppDecisionTreeService::class)->detectIntent($value);
+        $trackingIntent = $detectedIntent !== 'claim'
+            && preg_match('/\b(detall\w*|informaci[oó]n|datos|nombre|consulta\w*|averiguar|saber|rastrea\w*|seguimiento|estado|ubicaci[oó]n)\b/u', $normalized) === 1
             && preg_match('/\b(paquet\w*|env[ií]o|gu[ií]a)\b/u', $normalized) === 1;
         $humanIntent = preg_match('/\b(asesor|agente|humano|operador|atenci[oó]n al cliente|servicio al cliente|hablar con|persona real)\b/u', $normalized) === 1;
         if ($humanIntent) {
@@ -603,16 +638,41 @@ class AutomaticDecisionTrees extends Component
                     return;
                 }
                 $this->simulatorContext['category'] = $category;
-                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => '¿Cuál es el número completo de guía? Si no lo tienes, responde «sin guía».'];
+                $scope = app(WhatsAppDecisionTreeService::class)->detectClaimScope($value);
+                if ($scope !== null) {
+                    $this->simulatorContext['scope'] = $scope;
+                }
+                if ($scope === null) {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · NACIONAL O INTERNACIONAL', 'text' => '¿El envío es nacional o internacional?'];
+                    $this->setSimulatorNode('claim_scope', 'DECISION NODE · NACIONAL O INTERNACIONAL');
+                    $this->simulatorPlaceholder = 'Nacional o internacional';
+                    return;
+                }
+                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => app(WhatsAppDecisionTreeService::class)->claimTrackingPrompt($scope)];
                 $this->setSimulatorNode('claim_tracking', 'DECISION NODE · GUÍA DEL RECLAMO');
-                $this->simulatorPlaceholder = 'Ejemplo: NA123456789 o sin guía';
+                $this->simulatorPlaceholder = $scope === 'internacional' ? 'Número de guía o sin guía' : 'Ejemplo: NA123456789';
+                return;
+
+            case 'claim_scope':
+                $scope = app(WhatsAppDecisionTreeService::class)->detectClaimScope($value);
+                if ($scope === null) {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · NACIONAL O INTERNACIONAL', 'text' => 'Indica si el envío es nacional o internacional.'];
+                    return;
+                }
+                $this->simulatorContext['scope'] = $scope;
+                $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => app(WhatsAppDecisionTreeService::class)->claimTrackingPrompt($scope)];
+                $this->setSimulatorNode('claim_tracking', 'DECISION NODE · GUÍA DEL RECLAMO');
+                $this->simulatorPlaceholder = $scope === 'internacional' ? 'Número de guía o sin guía' : 'Ejemplo: NA123456789';
                 return;
 
             case 'claim_tracking':
                 $tracking = app(PostalTrackingNumberParser::class)->extract($value);
                 if ($tracking !== null) $this->simulatorContext['tracking_number'] = $tracking;
-                elseif (preg_match('/\b(sin|no tengo|no cuento)\b/u', $normalized) !== 1) {
-                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => 'No reconocí la guía. Envíala completa o responde «sin guía».'];
+                elseif (($this->simulatorContext['scope'] ?? null) === 'nacional') {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => 'Los envíos nacionales siempre tienen guía. Envíame el número completo para continuar.'];
+                    return;
+                } elseif (preg_match('/\b(sin|no tengo|no cuento)\b/u', $normalized) !== 1) {
+                    $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · GUÍA DEL RECLAMO', 'text' => 'No reconocí la guía. Envíala completa o responde «sin guía» para continuar.'];
                     return;
                 }
                 $this->simulatorMessages[] = ['speaker' => 'bot', 'node' => 'DECISION NODE · DESCRIPCIÓN DEL CASO', 'text' => 'Cuéntame qué pasó, desde cuándo ocurre y qué solución necesitas.'];
@@ -1314,16 +1374,7 @@ class AutomaticDecisionTrees extends Component
 
     private function claimCategoryForSimulator(string $message): ?string
     {
-        $text = $this->normalizeSimulatorText($message);
-        return match (true) {
-            preg_match('/\b(danad|roto|abiert|averi|expoliad)\w*/u', $text) === 1 => 'damage',
-            preg_match('/\b(perdid|extravi|no lleg|nunca lleg|desaparec)\w*/u', $text) === 1 => 'loss',
-            preg_match('/\b(faltant|incomplet|falt[ao])\w*/u', $text) === 1 => 'missing',
-            preg_match('/\b(entregad[oa].*(?:no|otra)|direccion incorrecta|recibio otra)\b/u', $text) === 1 => 'wrong_delivery',
-            preg_match('/\b(demor|retras|tard|esperando|meses|dias sin)\w*/u', $text) === 1 => 'delay',
-            preg_match('/\b(reclamo|queja|inconform|problema con|denuncia)\w*/u', $text) === 1 => 'other',
-            default => null,
-        };
+        return app(WhatsAppDecisionTreeService::class)->detectClaimCategory($message);
     }
 
     private function simulatorRouteFromText(string $text): ?array

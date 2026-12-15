@@ -8,6 +8,13 @@ use Tests\TestCase;
 
 class PostarQuoteServiceTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.postar.url' => 'https://postar.correos.gob.bo/api/calcular']);
+    }
+
     public function test_cotiza_ems_nacional_y_envia_el_formato_correcto_a_postar(): void
     {
         Http::fake([

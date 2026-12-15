@@ -33,6 +33,7 @@ class PostalTrackingManager extends Component
 
     public function mount(string $scope = 'nacional'): void
     {
+        $this->authorizeView();
         $this->scope = in_array($scope, ['nacional', 'internacional'], true) ? $scope : 'nacional';
         $this->from = now()->startOfMonth()->format('Y-m-d');
         $this->to = now()->format('Y-m-d');
@@ -361,6 +362,7 @@ class PostalTrackingManager extends Component
 
     public function openSyncModal(): void
     {
+        $this->authorizeSync();
         $this->syncError = null;
         $this->syncNotice = null;
         $this->syncModalOpen = true;
@@ -384,6 +386,7 @@ class PostalTrackingManager extends Component
 
     public function syncNow(PostalApiSyncService $sync): void
     {
+        $this->authorizeSync();
         $this->validate([
             'scope' => ['required', 'in:nacional,internacional'],
             'from' => ['required', 'date'],
@@ -429,6 +432,21 @@ class PostalTrackingManager extends Component
 
     public function render()
     {
-        return view('livewire.postal-tracking-manager');
+        $this->authorizeView();
+
+        return view('livewire.postal-tracking-manager', [
+            'canSync' => auth()->user()?->hasPermission('sincronizar-rastreo') ?? false,
+        ]);
+    }
+
+    private function authorizeView(): void
+    {
+        abort_unless(auth()->user()?->hasPermission('ver-rastreo'), 403);
+    }
+
+    private function authorizeSync(): void
+    {
+        $this->authorizeView();
+        abort_unless(auth()->user()?->hasPermission('sincronizar-rastreo'), 403);
     }
 }

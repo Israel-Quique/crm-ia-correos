@@ -6,6 +6,8 @@ use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppConversationSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -59,12 +61,7 @@ class WhatsAppAutoReplyService
             return;
         }
 
-        $isRegisteredInbound = WhatsAppMessage::query()
-            ->where('phone', $incomingPhone)
-            ->where('direction', 'inbound')
-            ->exists();
-
-        if ($testMode && ! $this->testNumbers->contains($incomingPhone) && ! $isRegisteredInbound) {
+        if ($testMode && ! $this->testNumbers->contains($incomingPhone)) {
             $incoming->forceFill(['auto_reply_status' => 'ignored'])->save();
             return;
         }
@@ -126,6 +123,9 @@ class WhatsAppAutoReplyService
         $combinedMessage = $claimedMessages->pluck('message')->implode("\n");
         $responseLanguage = $this->language->detect($combinedMessage);
         $spanishMessage = $this->translateToSpanish($combinedMessage, $responseLanguage);
+        $shouldHandleClaim = ! $automaticResponsesEnabled
+            && $this->decisionTree->shouldHandleClaim($replyRecipient, $spanishMessage);
+        $shouldHandlePackageDataRequest = $this->decisionTree->shouldHandlePackageDataRequest($replyRecipient);
         $claimedIds = $claimedMessages->modelKeys();
         $history = WhatsAppMessage::query()
             ->where('phone', $incoming->phone)
@@ -173,7 +173,9 @@ class WhatsAppAutoReplyService
                         break;
                     }
                 }
+            }
 
+            if ($automaticResponsesEnabled || $shouldHandleClaim || $shouldHandlePackageDataRequest) {
                 $reply = $this->decisionTree->replyTo(
                     $replyRecipient,
                     $spanishMessage,
@@ -230,7 +232,15 @@ class WhatsAppAutoReplyService
             }
 
             if ($responseLanguage !== 'es') {
-                $reply = $this->ollama->translate($reply, $responseLanguage);
+                try {
+                    $reply = $this->ollama->translate($reply, $responseLanguage);
+                } catch (Throwable $exception) {
+                    Log::warning('No se pudo traducir la respuesta automática de WhatsApp; se enviará en español.', [
+                        'message_ids' => $claimedIds,
+                        'language' => $responseLanguage,
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
             }
             $result = $this->whatsapp->sendText($replyRecipient, $reply, false);
             WhatsAppMessage::create([
@@ -244,6 +254,51 @@ class WhatsAppAutoReplyService
                 'raw_payload' => $result,
                 'received_at' => now(),
             ]);
+
+            if (str_contains(mb_strtolower($reply), 'te envío el qr')) {
+                $qrPath = (string) DB::table('app_settings')->where('key', 'payment_qr_path')->value('value');
+                if ($qrPath !== '' && Storage::disk('public')->exists($qrPath)) {
+                    $mimeType = Storage::disk('public')->mimeType($qrPath) ?: 'image/png';
+                    $extension = strtolower(pathinfo($qrPath, PATHINFO_EXTENSION));
+                    if (! in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+                        throw new RuntimeException('El archivo QR configurado tiene un formato no compatible.');
+                    }
+
+                    $snapshotPath = 'whatsapp-media/payment-qr/'.Str::uuid().'.'.$extension;
+                    if (! Storage::disk('local')->put($snapshotPath, Storage::disk('public')->get($qrPath))) {
+                        throw new RuntimeException('No se pudo guardar una copia local del QR enviado.');
+                    }
+
+                    try {
+                        $mediaResult = $this->whatsapp->sendMedia(
+                            $replyRecipient,
+                            Storage::disk('public')->path($qrPath),
+                            $mimeType,
+                            false,
+                            'QR oficial para realizar el pago. Después de pagar, envía tu comprobante por este chat para poder continuar.',
+                        );
+                    } catch (Throwable $exception) {
+                        Storage::disk('local')->delete($snapshotPath);
+                        throw $exception;
+                    }
+
+                    $mediaResult['image'] = [
+                        'local_path' => $snapshotPath,
+                        'local_mime_type' => $mimeType,
+                    ];
+                    WhatsAppMessage::create([
+                        'provider_message_id' => data_get($mediaResult, 'messages.0.id'),
+                        'phone' => $replyRecipient,
+                        'contact_name' => $incoming->contact_name,
+                        'direction' => 'outbound',
+                        'message_type' => 'image',
+                        'message' => 'QR oficial para realizar el pago. Después de pagar, envía tu comprobante por este chat para poder continuar.',
+                        'status' => 'sent', 'source' => 'payment_qr', 'language_code' => $responseLanguage,
+                        'raw_payload' => $mediaResult,
+                        'received_at' => now(),
+                    ]);
+                }
+            }
             WhatsAppMessage::whereKey($claimedIds)->update(['auto_reply_status' => 'sent']);
         } catch (Throwable $exception) {
             WhatsAppMessage::whereKey($claimedIds)->update(['auto_reply_status' => 'failed']);

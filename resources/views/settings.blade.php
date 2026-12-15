@@ -9,7 +9,12 @@
 <div class="welcome"><div><h1>Configuraciones  </h1><p>Controla el comportamiento del CRM y revisa las actualizaciones de paquetes.</p></div></div>
 <div class="settings-grid">
 @include('components.system-preferences')
-<section class="card settings-card services"><div class="settings-heading"><div class="settings-icon">⌘</div><div><h2>Estado de servicios</h2><p>Conexiones utilizadas por Conversa OS.</p></div></div><div class="service-status-grid"><div class="service-status"><div class="status-ring green">◉</div><strong>Base de datos PostgreSQL</strong><b>– Conectada</b></div><div class="service-status"><div class="status-ring green">AI</div><strong>Ollama Local</strong><b>– Activa</b></div><div class="service-status"><div class="status-ring yellow">API</div><strong>Sincronización API</strong><b>– Programada</b></div></div><div class="service-info"><span>Modelo configurado:</span><strong>llama3.2:3b</strong><span>Sincronización automática:</span><strong>cada 5 minutos</strong></div></section>
+@php($paymentQrPath = (string) \Illuminate\Support\Facades\DB::table('app_settings')->where('key', 'payment_qr_path')->value('value'))
+<section id="payment-qr" class="card settings-card payment-qr-card"><div class="settings-heading"><div class="settings-icon">QR</div><div><h2>QR para pagos</h2><p>Sube el QR oficial que se mostrará al cliente.</p></div></div>
+@if(session('paymentQrSaved'))<div class="saved-message" role="status">{{ session('paymentQrSaved') }}</div>@endif
+<form method="POST" action="{{ route('settings.payment-qr') }}" enctype="multipart/form-data" class="payment-qr-form">@csrf<label>Imagen QR (JPG, PNG o WEBP, máximo 5 MB)<input type="file" name="payment_qr" accept="image/jpeg,image/png,image/webp" required></label>@error('payment_qr')<small class="form-error">{{ $message }}</small>@enderror<button class="primary-btn" type="submit">Guardar QR</button></form>
+@if($paymentQrPath)<div class="payment-qr-preview"><img src="{{ route('payments.qr') }}" alt="QR configurado para pagos"><small>QR activo y listo para ser enviado por el flujo de pago.</small></div>@else<p class="filter-help">Todavía no hay un QR configurado.</p>@endif</section>
+<section class="card settings-card services"><div class="settings-heading"><div class="settings-icon">⌘</div><div><h2>Estado de servicios</h2><p>Conexiones utilizadas por Conversa OS.</p></div></div><div class="service-status-grid"><div class="service-status"><div class="status-ring green">◉</div><strong>Base de datos PostgreSQL</strong><b>– Conectada</b></div><div class="service-status"><div class="status-ring yellow">API</div><strong>Sincronización API</strong><b>– Programada</b></div></div><div class="service-info"><span>Sincronización automática:</span><strong>cada 5 minutos</strong></div></section>
 </div>
 <section class="card update-log-card"><div class="card-title"><div><h2>Registro de actualizaciones de paquetes</h2><p class="filter-help">Últimos cambios recibidos desde SIOP y SITRA.</p></div><span class="result-count">{{ $updates->count() }} registros</span></div><div class="update-log-table"><table><thead><tr><th>Guía</th><th>Origen</th><th>Teléfono origen</th><th>Teléfono destino</th><th>Evento</th><th>Actualizado</th></tr></thead><tbody>@forelse($updates as $package)<tr><td>{{ $package->tracking_number ?: '—' }}</td><td>{{ strtoupper($package->source) }}</td><td>{{ $package->origin_phone ?: '—' }}</td><td>{{ $package->phone ?: '—' }}</td><td>{{ $package->current_event ?: 'Sin evento' }}</td><td>{{ optional($package->last_synced_at)->format('d/m/Y H:i') }}</td></tr>@empty<tr><td colspan="6" class="empty-log">Todavía no hay actualizaciones registradas.</td></tr>@endforelse</tbody></table></div></section>
 <style>
@@ -19,6 +24,7 @@
     .settings-page{display:grid;gap:16px}
     .settings-page .welcome{margin-bottom:0}
     .settings-page .settings-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:16px}
+    .settings-page .service-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
     .settings-page .settings-card,.settings-page .custom-sync-card{min-height:100%}
     .settings-page .custom-sync-card{grid-column:1/-1;margin-top:0}
     .settings-page .custom-sync-card .card-title{margin-bottom:14px}

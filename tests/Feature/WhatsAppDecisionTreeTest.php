@@ -15,11 +15,13 @@ use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use App\Livewire\AutomaticDecisionTrees;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Tests\Concerns\ActsAsAdministratorWhenRoleless;
 use Tests\TestCase;
 
 class WhatsAppDecisionTreeTest extends TestCase
 {
     use RefreshDatabase;
+    use ActsAsAdministratorWhenRoleless;
 
     public function test_quote_tree_collects_delivery_details_and_uses_the_verified_tariff(): void
     {
@@ -51,8 +53,31 @@ class WhatsAppDecisionTreeTest extends TestCase
 
         $this->assertStringContainsString('tarifa verificada', $quote);
         $this->assertStringContainsString('Bs 17.50', $quote);
-        $this->assertDatabaseMissing('whatsapp_decision_tree_sessions', ['phone' => $phone]);
+        $this->assertDatabaseHas('whatsapp_decision_tree_sessions', [
+            'phone' => $phone,
+            'flow_key' => 'quote',
+            'step' => 'quote_payment',
+        ]);
         Http::assertSent(fn ($request) => $request->url() === 'https://rates.test/delivery');
+    }
+
+    public function test_payment_instructions_ask_for_the_receipt_to_continue(): void
+    {
+        $phone = '15551234568';
+        WhatsAppDecisionTreeSession::create([
+            'phone' => $phone,
+            'flow_key' => 'quote',
+            'step' => 'quote_payment',
+            'context' => [
+                'verified_quote' => ['price' => 17.50, 'currency' => 'BOB'],
+            ],
+            'expires_at' => now()->addMinutes(30),
+        ]);
+
+        $reply = app(WhatsAppDecisionTreeService::class)->replyTo($phone, 'sí');
+
+        $this->assertStringContainsString('envía el comprobante por este chat para poder continuar', $reply);
+        $this->assertStringContainsString('no se confirmará hasta que un administrador lo revise', $reply);
     }
 
     public function test_quote_tree_assigns_an_inverted_national_route_correctly(): void
@@ -95,6 +120,52 @@ class WhatsAppDecisionTreeTest extends TestCase
             'internacional',
             $internationalSession->context['scope'],
         );
+    }
+
+    public function test_package_creation_phrases_start_the_quote_flow(): void
+    {
+        $flow = app(WhatsAppDecisionTreeService::class);
+
+        $this->assertSame('quote', $flow->detectIntent('Quiero crear una guía'));
+        $this->assertSame('quote', $flow->detectIntent('Necesito generar un paquete'));
+        $this->assertSame('quote', $flow->detectIntent('Quiero solicitar un envío'));
+
+        $phone = '15551234569';
+        WhatsAppDecisionTreeSession::create([
+            'phone' => $phone,
+            'flow_key' => 'quote',
+            'step' => 'quote_payment',
+            'context' => ['verified_quote' => ['price' => 17.50, 'currency' => 'BOB']],
+            'expires_at' => now()->addMinutes(30),
+        ]);
+        $reply = $flow->replyTo($phone, 'Quiero crear una guía');
+
+        $this->assertStringContainsString('Te envío el QR oficial', $reply);
+        $this->assertDatabaseHas('whatsapp_decision_tree_sessions', [
+            'phone' => $phone,
+            'step' => 'quote_payment',
+        ]);
+    }
+
+    public function test_natural_quote_and_tracking_phrases_start_the_correct_flows(): void
+    {
+        $flow = app(WhatsAppDecisionTreeService::class);
+        $examples = [
+            'Quiero enviar una carta a Santa Cruz' => 'quote',
+            '¿Cuánto sale un paquete a Santa Cruz?' => 'quote',
+            '¿Cuánto cuesta mandar una encomienda a Chile?' => 'quote',
+            '¿Dónde está mi encomienda?' => 'tracking',
+            'Quiero consultar la información de mi envío' => 'tracking',
+            'Quiero averiguar dónde está el paquete' => 'tracking',
+            '¿Qué pasó con mi paquete?' => 'tracking',
+            '¿Cómo va mi paquete?' => 'tracking',
+            'Tengo un paquete' => null,
+            'Buenas tardes' => null,
+        ];
+
+        foreach ($examples as $message => $expectedIntent) {
+            $this->assertSame($expectedIntent, $flow->detectIntent($message), $message);
+        }
     }
 
     public function test_automatic_response_matcher_accepts_misspelled_triggers(): void
@@ -164,7 +235,7 @@ class WhatsAppDecisionTreeTest extends TestCase
         $trackingReply = $flow->replyTo($phone, 'C0001A89911BO');
 
         $this->assertStringContainsString('📦 No encontré movimientos registrados para el paquete', $trackingReply);
-        $this->assertStringContainsString('no puedo confirmar su último estado', $trackingReply);
+        $this->assertStringContainsString('Sin movimientos o sin clasificación confiable', $trackingReply);
         $this->assertStringContainsString('Comunícate al 64229403', $trackingReply);
         $this->assertStringNotContainsString('No encontré la guía', $trackingReply);
         $this->assertStringNotContainsString('En proceso de actualización', $trackingReply);

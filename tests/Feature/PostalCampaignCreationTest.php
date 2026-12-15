@@ -19,11 +19,20 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
+use Tests\Concerns\ActsAsAdministratorWhenRoleless;
 use Tests\TestCase;
 
 class PostalCampaignCreationTest extends TestCase
 {
     use RefreshDatabase;
+    use ActsAsAdministratorWhenRoleless;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.whatsapp.graph_url' => 'https://graph.facebook.com']);
+    }
 
     public function test_campaign_chat_and_framework_labels_are_in_spanish(): void
     {
@@ -154,6 +163,8 @@ class PostalCampaignCreationTest extends TestCase
             ->assertSee('Filtros de búsqueda')
             ->assertSee('Crear campaña')
             ->assertSee('registryCreateCampaign')
+            ->assertSee('.registry-create-modal[open]{display:flex;flex-direction:column}', false)
+            ->assertDontSee('.registry-create-modal{position:fixed;inset:50% auto auto 50%;display:flex;', false)
             ->assertDontSee('Filtrar paquetes')
             ->assertDontSee('Registro de campañas');
 
@@ -195,18 +206,25 @@ class PostalCampaignCreationTest extends TestCase
         }
     }
 
-    public function test_sidebar_has_one_campaigns_link_and_hides_scope_specific_template_links(): void
+    public function test_sidebar_groups_campaign_and_scope_specific_template_links(): void
     {
         $this->actingAs(User::factory()->create());
 
         $this->get(route('postal-campaigns'))
             ->assertOk()
+            ->assertSee('<summary class="nav-label">CAMPAÑAS</summary>', false)
+            ->assertSee('<details class="nav-group" data-compact="CA" open>', false)
             ->assertSee('href="'.route('postal-campaigns').'"', false)
-            ->assertSee('<em>Campañas</em>', false)
-            ->assertDontSee('Campañas nacionales')
-            ->assertDontSee('Campañas internacionales')
-            ->assertDontSee('Mensajes predeterminados nacionales')
-            ->assertDontSee('Mensajes predeterminados internacionales');
+            ->assertSee('href="'.route('postal-campaign-templates.national').'"', false)
+            ->assertSee('<em>Mensajes predeterminados · Nacional</em>', false)
+            ->assertSee('href="'.route('postal-campaign-templates.international').'"', false)
+            ->assertSee('<em>Mensajes predeterminados · Internacional</em>', false);
+
+        $this->get(route('meta-message-templates'))
+            ->assertOk()
+            ->assertSee('<details class="nav-group" data-compact="ME" open>', false)
+            ->assertSee('href="'.route('meta-message-templates').'"', false)
+            ->assertSee('<em>Plantillas Meta</em>', false);
     }
 
     public function test_unified_campaign_registry_shows_national_and_international_campaigns(): void
@@ -1346,9 +1364,10 @@ class PostalCampaignCreationTest extends TestCase
             ->assertSee('x-on:click.stop x-on:keydown.stop', false)
             ->call('openCampaignInfo', $campaign->id)
             ->assertSee('registryCampaignInfo')
-            ->assertDontSee($message->package->tracking_number)
-            ->assertDontSee('NALIVE1')
-            ->assertDontSee('NALIVE2')
+            ->assertSee($message->package->tracking_number)
+            ->assertSee('NALIVE1')
+            ->assertSee('NALIVE2')
+            ->assertSee('Pendiente')
             ->assertSee('0/3');
 
         $component->call('sendCampaign', $campaign->id)
@@ -1363,16 +1382,19 @@ class PostalCampaignCreationTest extends TestCase
         foreach ([1, 2, 3] as $sent) {
             $component->call('processNextCampaignMessage')
                 ->assertSee('registry-info-overlay', false)
+                ->assertSee($message->package->tracking_number)
+                ->assertSee('NALIVE1')
+                ->assertSee('NALIVE2')
                 ->assertSee($sent.'/3');
             if ($sent === 1) {
                 $component->assertSee($message->package->tracking_number)
                     ->assertSee('Enviado')
-                    ->assertDontSee('NALIVE1')
-                    ->assertDontSee('NALIVE2');
+                    ->assertSee('Pendiente');
             } elseif ($sent === 2) {
                 $component->assertSee('NALIVE1')
                     ->assertSee('Enviado')
-                    ->assertDontSee('NALIVE2');
+                    ->assertSee('NALIVE2')
+                    ->assertSee('Pendiente');
             } else {
                 $component->assertSee('NALIVE2');
             }
@@ -1647,6 +1669,8 @@ class PostalCampaignCreationTest extends TestCase
         Http::fake([
             'graph.facebook.com/*' => Http::sequence()
                 ->push(['error' => ['message' => 'Temporal API failure']], 500)
+                ->push(['error' => ['message' => 'Temporal API failure']], 500)
+                ->push(['error' => ['message' => 'Temporal API failure']], 500)
                 ->push(['messages' => [['id' => 'wamid.registry.retried']]], 200),
         ]);
         [$campaign, $failedMessage] = $this->createPreparedCampaign('nacional', false);
@@ -1682,7 +1706,7 @@ class PostalCampaignCreationTest extends TestCase
             ->call('processNextCampaignMessage')
             ->assertSee('Envío finalizado: 2 enviado(s), 0 fallido(s).');
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(4);
         Http::assertSent(fn ($request) => $request['to'] === '59170000001');
         Http::assertNotSent(fn ($request) => $request['text']['body'] === 'Mensaje que ya se envió');
         $this->assertDatabaseHas('postal_campaign_messages', [
@@ -1731,7 +1755,7 @@ class PostalCampaignCreationTest extends TestCase
             ->assertSee('Cancelar envíos')
             ->call('cancelCampaign', $campaign->id)
             ->assertSee('Envíos pendientes cancelados. Los mensajes ya enviados se conservaron.')
-            ->assertSee('Cancelled');
+            ->assertSee('Cancelada');
 
         $this->assertDatabaseHas('postal_campaign_messages', [
             'id' => $pendingMessage->id,

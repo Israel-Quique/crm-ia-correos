@@ -13,6 +13,8 @@ use App\Jobs\ProcessWhatsAppInboundMedia;
 use App\Services\LanguageService;
 use App\Services\WhatsAppCloudApiService;
 use App\Services\WhatsAppAutoReplyService;
+use App\Services\WhatsAppDecisionTreeService;
+use App\Jobs\ProcessWhatsAppAutoReply;
 use Carbon\Carbon;
 use App\Services\OllamaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -23,11 +25,13 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Mockery;
+use Tests\Concerns\ActsAsAdministratorWhenRoleless;
 use Tests\TestCase;
 
 class WhatsAppWebhookTest extends TestCase
 {
     use RefreshDatabase;
+    use ActsAsAdministratorWhenRoleless;
 
     private const TEST_PHONE = '15551234567';
     private const APP_SECRET = 'webhook-test-secret';
@@ -37,6 +41,7 @@ class WhatsAppWebhookTest extends TestCase
         parent::setUp();
 
         config([
+            'services.whatsapp.graph_url' => 'https://graph.facebook.com',
             'services.whatsapp.app_secret' => self::APP_SECRET,
             'services.whatsapp.test_recipient' => self::TEST_PHONE,
             'services.whatsapp.phone_number_id' => 'test-phone-id',
@@ -80,6 +85,76 @@ class WhatsAppWebhookTest extends TestCase
         Http::assertSentCount(1);
         Http::assertSent(fn ($request) => $request['to'] === self::TEST_PHONE
             && $request['text']['body'] === '¡Hola! ¿En qué te ayudo?');
+    }
+
+    public function test_sent_payment_qr_is_saved_and_displayed_in_the_chat(): void
+    {
+        $this->setPreference('test_mode', false);
+        $this->setPreference('ai_enabled', false);
+        $this->setPreference('automatic_responses_enabled', true);
+        Storage::fake('public');
+        Storage::fake('local');
+        Storage::disk('public')->put('payment-qr/current.png', 'fake QR image');
+        DB::table('app_settings')->updateOrInsert(
+            ['key' => 'payment_qr_path'],
+            ['value' => 'payment-qr/current.png', 'updated_at' => now()],
+        );
+
+        $decisionTree = Mockery::mock(WhatsAppDecisionTreeService::class);
+        $decisionTree->shouldReceive('shouldHandlePackageDataRequest')
+            ->once()
+            ->with(self::TEST_PHONE)
+            ->andReturn(false);
+        $decisionTree->shouldReceive('replyTo')
+            ->once()
+            ->andReturn('Te envío el QR oficial para realizar el pago.');
+        $this->app->instance(WhatsAppDecisionTreeService::class, $decisionTree);
+        Http::fake([
+            'graph.facebook.com/*' => Http::sequence()
+                ->push(['messages' => [['id' => 'wamid.out.qr.caption']]], 200)
+                ->push(['id' => 'media.qr'], 200)
+                ->push(['messages' => [['id' => 'wamid.out.qr.image']]], 200),
+        ]);
+
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.qr', 'Quiero pagar'))
+            ->assertOk();
+        $this->processAutoReply('wamid.in.qr');
+
+        $qrMessage = WhatsAppMessage::where('provider_message_id', 'wamid.out.qr.image')->firstOrFail();
+        $this->assertStringContainsString('envía tu comprobante por este chat para poder continuar', $qrMessage->message);
+        Http::assertSent(fn ($request) => data_get($request->data(), 'image.caption') === $qrMessage->message);
+        $snapshotPath = data_get($qrMessage->raw_payload, 'image.local_path');
+        $this->assertStringStartsWith('whatsapp-media/payment-qr/', $snapshotPath);
+        Storage::disk('local')->assertExists($snapshotPath);
+        $this->assertSame('fake QR image', Storage::disk('local')->get($snapshotPath));
+
+        $this->actingAs(User::factory()->create());
+        $this->get(route('whatsapp.media', $qrMessage))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertSee('fake QR image');
+
+        $legacyQrMessage = WhatsAppMessage::create([
+            'provider_message_id' => 'wamid.out.legacy-qr',
+            'phone' => self::TEST_PHONE,
+            'direction' => 'outbound',
+            'message_type' => 'image',
+            'message' => 'QR oficial para realizar el pago',
+            'status' => 'sent',
+            'source' => 'payment_qr',
+            'raw_payload' => ['messages' => [['id' => 'wamid.out.legacy-qr']]],
+            'received_at' => now(),
+        ]);
+        $this->get(route('whatsapp.media', $legacyQrMessage))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertSee('fake QR image');
+
+        Livewire::test(Chat::class)
+            ->set('selectedPhone', self::TEST_PHONE)
+            ->assertSee(route('whatsapp.media', $qrMessage), false)
+            ->assertSee(route('whatsapp.media', $legacyQrMessage), false)
+            ->assertSee('Imagen enviada');
     }
 
     public function test_agent_replies_to_any_registered_test_number(): void
@@ -282,6 +357,7 @@ class WhatsAppWebhookTest extends TestCase
 
     public function test_manual_chat_message_to_registered_test_number_is_sent_to_its_original_number(): void
     {
+        $this->actingAs(User::factory()->create());
         $this->setPreference('test_mode', true);
         DB::table('app_settings')->insert([
             'key' => 'whatsapp_test_numbers',
@@ -321,6 +397,7 @@ class WhatsAppWebhookTest extends TestCase
 
     public function test_manual_chat_message_to_unregistered_number_is_redirected_in_test_mode(): void
     {
+        $this->actingAs(User::factory()->create());
         $this->setPreference('test_mode', true);
         $sender = '15557654321';
         WhatsAppMessage::create([
@@ -575,6 +652,77 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertArrayHasKey('pending_national_route', $session->context);
     }
 
+    public function test_spanish_quote_with_enviar_is_not_misclassified_as_portuguese(): void
+    {
+        $this->setPreference('test_mode', true);
+        $this->setPreference('ai_enabled', false);
+        $this->setPreference('automatic_responses_enabled', true);
+
+        $message = 'Quisiera Enviar un paquete de la paz a santa cruz';
+        $this->assertSame('es', app(LanguageService::class)->detect($message));
+        $ollama = Mockery::mock(OllamaService::class);
+        $ollama->shouldNotReceive('translateToSpanish');
+        $ollama->shouldNotReceive('translate');
+        $ollama->shouldNotReceive('chat');
+        $this->app->instance(OllamaService::class, $ollama);
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.spanish-quote']]], 200),
+        ]);
+
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.spanish-quote', $message))
+            ->assertOk();
+        $this->processAutoReply('wamid.in.spanish-quote');
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.out.spanish-quote',
+            'source' => 'automatic_decision_tree',
+        ]);
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.in.spanish-quote',
+            'auto_reply_status' => 'sent',
+        ]);
+        $this->assertStringContainsString(
+            '3. Delivery Express',
+            WhatsAppMessage::where('provider_message_id', 'wamid.out.spanish-quote')->value('message'),
+        );
+    }
+
+    public function test_automatic_reply_is_sent_in_spanish_when_translation_is_unavailable(): void
+    {
+        $this->setPreference('test_mode', true);
+        $this->setPreference('ai_enabled', false);
+        $this->setPreference('automatic_responses_enabled', true);
+
+        $ollama = Mockery::mock(OllamaService::class);
+        $ollama->shouldReceive('translateToSpanish')
+            ->twice()
+            ->andThrow(new \RuntimeException('Ollama unavailable'));
+        $ollama->shouldReceive('translate')
+            ->once()
+            ->andThrow(new \RuntimeException('Ollama unavailable'));
+        $ollama->shouldNotReceive('chat');
+        $this->app->instance(OllamaService::class, $ollama);
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.translation-fallback']]], 200),
+        ]);
+
+        $this->postWebhook($this->incomingPayload(
+            self::TEST_PHONE,
+            'wamid.in.translation-fallback',
+            'Quero cotizar um pacote para o Brasil',
+        ))->assertOk();
+        $this->processAutoReply('wamid.in.translation-fallback');
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.out.translation-fallback',
+            'source' => 'automatic_decision_tree',
+        ]);
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.in.translation-fallback',
+            'auto_reply_status' => 'sent',
+        ]);
+    }
+
     public function test_decision_tree_precedes_ai_for_quotes_when_both_are_enabled(): void
     {
         $this->setPreference('test_mode', true);
@@ -719,6 +867,155 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertDatabaseMissing('whatsapp_messages', [
             'message' => 'Esta regla está desactivada.',
         ]);
+    }
+
+    public function test_claim_flow_takes_priority_over_ai_when_automatic_responses_are_disabled(): void
+    {
+        $this->setPreference('test_mode', true);
+        $this->setPreference('ai_enabled', true);
+        $this->setPreference('automatic_responses_enabled', false);
+
+        $ollama = Mockery::mock(OllamaService::class);
+        $ollama->shouldNotReceive('chat');
+        $this->app->instance(OllamaService::class, $ollama);
+        Http::fake([
+            'graph.facebook.com/*' => Http::sequence()
+                ->push(['messages' => [['id' => 'wamid.out.claim-ai-only.1']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.claim-ai-only.2']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.claim-ai-only.3']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.claim-ai-only.4']]], 200),
+        ]);
+
+        $message = 'Mi paquete ya tiene mucho tiempo que no llega a santa cruz que paso con mi paquete';
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.claim-ai-only', $message))
+            ->assertOk();
+        $this->processAutoReply('wamid.in.claim-ai-only');
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.out.claim-ai-only.1',
+            'source' => 'automatic_decision_tree',
+        ]);
+        $this->assertStringContainsString(
+            'nacional o internacional',
+            WhatsAppMessage::where('provider_message_id', 'wamid.out.claim-ai-only.1')->value('message'),
+        );
+
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.claim-ai-only.2', 'nacional'))
+            ->assertOk();
+        $this->processAutoReply('wamid.in.claim-ai-only.2');
+        $this->assertStringContainsString(
+            'guía nacional',
+            WhatsAppMessage::where('provider_message_id', 'wamid.out.claim-ai-only.2')->value('message'),
+        );
+
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.claim-ai-only.3', 'NA123456789'))
+            ->assertOk();
+        $this->processAutoReply('wamid.in.claim-ai-only.3');
+        $this->assertStringContainsString(
+            'Descríbeme brevemente',
+            WhatsAppMessage::where('provider_message_id', 'wamid.out.claim-ai-only.3')->value('message'),
+        );
+
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.claim-ai-only.4', 'Llevo dos semanas esperando que llegue a Santa Cruz.'))
+            ->assertOk();
+        $this->processAutoReply('wamid.in.claim-ai-only.4');
+        $this->assertDatabaseHas('postal_claims', [
+            'customer_phone' => self::TEST_PHONE,
+            'scope' => 'nacional',
+            'tracking_number' => 'NA123456789',
+            'category' => 'delay',
+            'status' => 'open',
+            'description' => 'Llevo dos semanas esperando que llegue a Santa Cruz.',
+        ]);
+        $this->assertStringContainsString(
+            'Registré tu reclamo REC-',
+            WhatsAppMessage::where('provider_message_id', 'wamid.out.claim-ai-only.4')->value('message'),
+        );
+        $this->assertDatabaseMissing('whatsapp_conversation_settings', [
+            'phone' => self::TEST_PHONE,
+            'mode' => 'manual',
+        ]);
+        $this->assertDatabaseMissing('whatsapp_decision_tree_sessions', [
+            'phone' => self::TEST_PHONE,
+        ]);
+    }
+
+    public function test_automatic_replies_continue_after_a_claim_is_registered(): void
+    {
+        $this->setPreference('test_mode', true);
+        $this->setPreference('ai_enabled', false);
+        $this->setPreference('automatic_responses_enabled', true);
+
+        Http::fake([
+            'graph.facebook.com/*' => Http::sequence()
+                ->push(['messages' => [['id' => 'wamid.out.claim-continues.1']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.claim-continues.2']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.claim-continues.3']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.claim-continues.4']]], 200),
+        ]);
+
+        $messages = [
+            ['wamid.in.claim-continues.1', 'Mi paquete internacional no llega hace más de un mes'],
+            ['wamid.in.claim-continues.2', 'sin guía'],
+            ['wamid.in.claim-continues.3', 'Lleva más de un mes sin llegar a destino.'],
+            ['wamid.in.claim-continues.4', 'Buenas tardes'],
+        ];
+
+        foreach ($messages as [$messageId, $message]) {
+            $this->postWebhook($this->incomingPayload(self::TEST_PHONE, $messageId, $message))
+                ->assertOk();
+            $this->processAutoReply($messageId);
+        }
+
+        $this->assertDatabaseHas('postal_claims', [
+            'customer_phone' => self::TEST_PHONE,
+            'scope' => 'internacional',
+            'tracking_number' => null,
+            'status' => 'open',
+        ]);
+        $this->assertDatabaseMissing('whatsapp_conversation_settings', [
+            'phone' => self::TEST_PHONE,
+            'mode' => 'manual',
+        ]);
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.out.claim-continues.4',
+            'source' => 'automatic',
+        ]);
+        $this->assertStringContainsString(
+            '¿Deseas cotizar',
+            WhatsAppMessage::where('provider_message_id', 'wamid.out.claim-continues.4')->value('message'),
+        );
+    }
+
+    public function test_reactivating_a_conversation_requeues_its_latest_ignored_inbound_message(): void
+    {
+        Queue::fake();
+        $this->actingAs(User::factory()->create());
+        $phone = self::TEST_PHONE;
+        $incoming = WhatsAppMessage::create([
+            'provider_message_id' => 'wamid.in.resume-auto',
+            'phone' => $phone,
+            'direction' => 'inbound',
+            'message_type' => 'text',
+            'message' => 'Buenas tardes',
+            'status' => 'received',
+            'auto_reply_status' => 'ignored',
+            'received_at' => now()->subMinutes(5),
+        ]);
+        DB::table('whatsapp_conversation_settings')->updateOrInsert(
+            ['phone' => $phone],
+            ['mode' => 'automatic', 'created_at' => now(), 'updated_at' => now()],
+        );
+
+        Livewire::test(Chat::class)
+            ->call('selectPersonal', $phone)
+            ->call('setConversationMode', 'automatic');
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'id' => $incoming->id,
+            'auto_reply_status' => null,
+        ]);
+        Queue::assertPushed(ProcessWhatsAppAutoReply::class, fn (ProcessWhatsAppAutoReply $job): bool => $job->incomingMessageId === $incoming->id);
     }
 
     public function test_meta_webhook_verification_accepts_meta_query_parameters(): void
@@ -1001,6 +1298,8 @@ class WhatsAppWebhookTest extends TestCase
 
     public function test_chat_header_opens_and_closes_the_contact_profile_sidebar(): void
     {
+        $this->actingAs(User::factory()->create());
+
         WhatsAppMessage::create([
             'provider_message_id' => 'wamid.profile.in',
             'phone' => '15550000003',
@@ -1026,7 +1325,7 @@ class WhatsAppWebhookTest extends TestCase
             ->assertSet('showContactProfile', false)
             ->call('toggleContactProfile')
             ->assertSet('showContactProfile', true)
-            ->assertSee('Info. del contacto')
+            ->assertSee('Ficha del cliente')
             ->assertSee('Contacto perfil')
             ->assertSee('15550000003')
             ->assertSee('Mensajes')
@@ -1034,7 +1333,7 @@ class WhatsAppWebhookTest extends TestCase
             ->assertSee('Enviados')
             ->call('closeContactProfile')
             ->assertSet('showContactProfile', false)
-            ->assertDontSee('Info. del contacto');
+            ->assertDontSee('Ficha del cliente');
     }
 
     public function test_contact_profile_shows_multimedia_and_links_from_the_chat(): void
@@ -1118,6 +1417,8 @@ class WhatsAppWebhookTest extends TestCase
 
     public function test_clearing_chat_deletes_only_the_selected_contact_history(): void
     {
+        $this->actingAs(User::factory()->create());
+
         WhatsAppMessage::create([
             'provider_message_id' => 'wamid.clear.selected',
             'phone' => '15550000005',

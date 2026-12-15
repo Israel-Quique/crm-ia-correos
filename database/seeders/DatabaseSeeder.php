@@ -25,9 +25,12 @@ class DatabaseSeeder extends Seeder
         ]);
         $catalog = [
             'Dashboard' => ['Ver dashboard'], 'Clientes y chat' => ['Ver chat', 'Responder mensajes'],
-            'Operaciones postales' => ['Ver rastreo', 'Consultar tarifas', 'Gestionar campañas', 'Gestionar tarifas'],
+            'Operaciones postales' => ['Ver rastreo', 'Sincronizar rastreo', 'Consultar tarifas', 'Gestionar campañas', 'Gestionar tarifas'],
             'Automatización' => ['Gestionar respuestas automáticas', 'Gestionar flujos'],
             'Usuarios y roles' => ['Ver usuarios', 'Crear usuarios', 'Editar usuarios', 'Gestionar roles'],
+            'Reclamos postales' => ['Gestionar reclamos'],
+            'Mensajería' => ['Gestionar plantillas Meta'],
+            'Pagos' => ['Ver pagos y QR', 'Gestionar QR de pago', 'Ver comprobantes', 'Confirmar pagos en Yape', 'Descartar comprobantes'],
             'Configuración' => ['Gestionar configuración'], 'Auditoría' => ['Ver auditoría'],
         ];
         foreach ($catalog as $moduleName => $permissionNames) {
@@ -37,6 +40,7 @@ class DatabaseSeeder extends Seeder
             }
         }
         $this->call(CommercialRoleSeeder::class);
+        $this->call(PaymentOperatorRoleSeeder::class);
         $admin = Role::updateOrCreate(['slug' => 'administrador'], ['name' => 'Administrador', 'description' => 'Acceso completo al sistema.']);
         $admin->permissions()->sync(Permission::pluck('id'));
         $user->roles()->sync([$admin->id]);

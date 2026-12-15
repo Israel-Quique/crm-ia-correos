@@ -69,6 +69,7 @@ class DecisionTreeInputNormalizer
         'averiguar' => 'averiguar',
         'consulta' => 'consulta',
         'consultar' => 'consulta',
+        'paso' => 'paso',
         'atencion' => 'atencion',
         'cliente' => 'cliente',
         'operador' => 'operador',

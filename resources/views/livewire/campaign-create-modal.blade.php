@@ -38,6 +38,22 @@
                         <small>No se encontraron plantillas aprobadas. Verifica la conexión con Meta.</small>
                     @endif
                 </label>
+                <label>
+                    Promoción (opcional)
+                    <select wire:model="selectedPromotionId" class="input">
+                        <option value="">Sin promoción asociada</option>
+                        @foreach($this->availablePromotions as $promotion)
+                            <option value="{{ $promotion->id }}">
+                                {{ $promotion->name }} · {{ $promotion->benefit }}{{ $promotion->promo_code ? ' · Código: '.$promotion->promo_code : '' }}
+                            </option>
+                        @endforeach
+                    </select>
+                    <small>Si eliges una promoción, la plantilla aprobada debe tener el parámetro 6. Los parámetros 1–5 conservan sus datos actuales.</small>
+                    @error('selectedPromotionId') <small role="alert">{{ $message }}</small> @enderror
+                    @if($this->availablePromotions->isEmpty())
+                        <small>No hay promociones activas y vigentes. Puedes crearlas desde el menú Promociones.</small>
+                    @endif
+                </label>
             @endif
             <label class="campaign-test-toggle">
                 <input type="checkbox" wire:model.live="testMode">

@@ -17,7 +17,7 @@ class ProjectTestPanel extends Component
     {
         $this->checks = [
             'database' => $this->checkDatabase(),
-            'ollama' => $this->checkOllama(),
+            'customer_requests' => $this->checkCustomerRequestsApi(),
             'siop' => $this->checkPostalApi('siop'),
             'sitra' => $this->checkPostalApi('sitra'),
             'packages' => $this->checkCounts(),
@@ -27,31 +27,29 @@ class ProjectTestPanel extends Component
         $this->lastRun = now()->format('d/m/Y H:i:s');
     }
 
-    private function checkOllama(): array
+    private function checkCustomerRequestsApi(): array
     {
-        $url = rtrim((string) config('services.ollama.url'), '/');
-        $model = (string) config('services.ollama.model');
+        $url = trim((string) config('services.customer_requests.url'));
+        $token = trim((string) config('services.customer_requests.token'));
+        $missing = [];
 
-        try {
-            $response = Http::timeout(8)->acceptJson()->get($url.'/api/tags');
-            if (! $response->successful()) {
-                return ['ok' => false, 'label' => 'Ollama no disponible', 'detail' => "HTTP {$response->status()} · {$url}"];
-            }
-
-            $models = collect($response->json('models', []))->pluck('name')->filter()->values();
-            $modelFound = $models->contains(fn (string $name): bool => $name === $model || str_starts_with($name, $model.':'));
-
-            return [
-                'ok' => $modelFound,
-                'label' => $modelFound ? 'Ollama conectado' : 'Ollama conectado, modelo faltante',
-                'detail' => $modelFound
-                    ? "Modelo {$model} disponible · {$url}"
-                    : "No se encontró {$model}. Modelos disponibles: ".($models->take(4)->implode(', ') ?: 'ninguno'),
-            ];
-        } catch (\Throwable $e) {
-            report($e);
-            return ['ok' => false, 'label' => 'Ollama no disponible', 'detail' => "No se pudo conectar a {$url}"];
+        if ($url === '') {
+            $missing[] = 'CUSTOMER_REQUESTS_API_URL';
         }
+
+        if ($token === '') {
+            $missing[] = 'CUSTOMER_REQUESTS_API_TOKEN';
+        }
+
+        return [
+            'ok' => $missing === [],
+            'label' => $missing === []
+                ? 'API de solicitudes de clientes configurada'
+                : 'API de solicitudes de clientes pendiente de configuración',
+            'detail' => $missing === []
+                ? "Credenciales configuradas para {$url}. La conexión y el envío de solicitudes aún no se prueban."
+                : 'Falta configurar: '.implode(', ', $missing).'.',
+        ];
     }
 
     private function checkWhatsAppConfig(): array
@@ -93,6 +91,16 @@ class ProjectTestPanel extends Component
     {
         $url = config("services.postal.{$source}_url");
         $token = config("services.postal.{$source}_token");
+        if (! is_string($url) || trim($url) === '') {
+            $setting = $source === 'siop' ? 'PAQUETES_EVENTOS_API_URL' : 'TRACKING_API_URL';
+
+            return [
+                'ok' => false,
+                'label' => strtoupper($source).' sin URL configurada',
+                'detail' => "Falta configurar {$setting} en .env.",
+            ];
+        }
+
         try {
             $request = Http::withOptions(['verify' => config('services.postal.verify_ssl')])
                 ->timeout(10)->acceptJson();

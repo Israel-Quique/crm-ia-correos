@@ -324,7 +324,7 @@
                 <span class="profile-open-icon" aria-hidden="true">ⓘ</span>
             @endif
         </button>
-        @if($selectedPhone)
+        @if($selectedPhone && $canRespond)
             <div class="conversation-mode-bar" role="group" aria-label="Modo de atención del cliente">
                 <span>Atención:</span>
                 <button type="button" class="conversation-mode {{ $conversationMode === 'global' ? 'active' : '' }}" wire:click="setConversationMode('global')">Global</button>
@@ -347,6 +347,10 @@
                         $chatMessage = $conversationMessage['model'];
                         $status = strtolower((string) $conversationMessage['status']);
                         $statusLabel = $this->messageStatusLabel($status);
+                        $hasMedia = data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path')
+                            || ($chatMessage->direction === 'outbound'
+                                && $chatMessage->source === 'payment_qr'
+                                && $chatMessage->message_type === 'image');
                     @endphp
                     <div
                         class="message {{ $conversationMessage['direction'] === 'outbound' ? 'out' : 'in' }}{{ $conversationMessage['is_campaign'] && $selectedCampaignMessage?->id === $chatMessage->id ? ' campaign-message-focused' : '' }}"
@@ -355,6 +359,7 @@
                         @if($conversationMessage['is_campaign'] && $selectedCampaignMessage?->id === $chatMessage->id) data-campaign-message-id="{{ $chatMessage->id }}" @endif
                     >
                         @if($conversationMessage['is_campaign'] || ($editingMessageId !== $chatMessage->id && (trim((string) $conversationMessage['message']) !== '' || ! $conversationMessage['is_campaign'])))
+                            @if($canRespond)
                             <div class="message-menu">
                                 <button
                                     type="button"
@@ -376,12 +381,13 @@
                                             <button type="button" role="menuitem" wire:click="beginEditMessage({{ $chatMessage->id }})" x-on:click="actionsOpen = false">Editar</button>
                                         @endif
                                         <button type="button" role="menuitem" wire:click="deleteMessage({{ $chatMessage->id }})" wire:confirm="¿Eliminar este mensaje del historial local del CRM? No se eliminará del WhatsApp del cliente." x-on:click="actionsOpen = false">Eliminar</button>
-                                    @endunless
+                                    @endif
                                     @if($conversationMessage['is_campaign'] && $conversationMessage['campaign']?->status !== 'sending' && $status !== 'sending')
                                         <button type="button" role="menuitem" wire:click="deleteCampaignMessage({{ $chatMessage->id }})" wire:confirm="¿Eliminar este mensaje del historial local de la campaña? Si ya fue enviado, no se eliminará del WhatsApp del cliente." x-on:click="actionsOpen = false">Eliminar</button>
                                     @endif
                                 </div>
                             </div>
+                            @endunless
                         @endif
                         @if($conversationMessage['is_campaign'])
                             <div class="message-source">{{ $conversationMessage['campaign']?->name ?? 'Campaña' }} · Paquete {{ $conversationMessage['package']?->tracking_number ?? 'sin guía' }}</div>
@@ -396,14 +402,14 @@
                                 </div>
                             </form>
                         @else
-                            @if(in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) && data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path'))
+                            @if(in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) && $hasMedia)
                                 <button type="button" class="image-open-button" data-image-url="{{ route('whatsapp.media', $chatMessage) }}" @click="previewImage = $el.dataset.imageUrl" aria-label="Ampliar imagen">
-                                    @if($chatMessage->message_type === 'video')<video class="message-image" controls preload="metadata"><source src="{{ route('whatsapp.media', $chatMessage) }}"></video>@elseif($chatMessage->message_type === 'audio')<audio controls><source src="{{ route('whatsapp.media', $chatMessage) }}"></audio>@elseif($chatMessage->message_type === 'document')<a href="{{ route('whatsapp.media', $chatMessage) }}" target="_blank" rel="noopener">📎 Descargar documento</a>@else<img class="message-image {{ $chatMessage->message_type === 'sticker' ? 'message-sticker' : '' }}" src="{{ route('whatsapp.media', $chatMessage) }}" alt="{{ $chatMessage->message_type === 'sticker' ? 'Sticker recibido' : 'Imagen recibida' }}">@endif
+                                    @if($chatMessage->message_type === 'video')<video class="message-image" controls preload="metadata"><source src="{{ route('whatsapp.media', $chatMessage) }}"></video>@elseif($chatMessage->message_type === 'audio')<audio controls><source src="{{ route('whatsapp.media', $chatMessage) }}"></audio>@elseif($chatMessage->message_type === 'document')<a href="{{ route('whatsapp.media', $chatMessage) }}" target="_blank" rel="noopener">📎 Descargar documento</a>@else<img class="message-image {{ $chatMessage->message_type === 'sticker' ? 'message-sticker' : '' }}" src="{{ route('whatsapp.media', $chatMessage) }}" alt="{{ $chatMessage->message_type === 'sticker' ? 'Sticker recibido' : ($chatMessage->direction === 'outbound' ? 'Imagen enviada' : 'Imagen recibida') }}">@endif
                                 </button>
                             @endif
                             @if($conversationMessage['message'])
                                 <div class="message-body">{{ $conversationMessage['message'] }}</div>
-                            @elseif(! $conversationMessage['is_campaign'] && (! in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) || ! data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path')))
+                            @elseif(! $conversationMessage['is_campaign'] && (! in_array($chatMessage->message_type, ['image', 'video', 'audio', 'document', 'sticker'], true) || ! $hasMedia))
                                 <div class="message-body">[{{ $this->messageTypeLabel($conversationMessage['message_type']) }}]</div>
                             @endif
                         @endif
@@ -426,7 +432,7 @@
                 <div class="empty-chat">Selecciona un chat para ver sus mensajes.</div>
             @endif
         </div>
-        @if($selectedPhone)
+        @if($selectedPhone && $canRespond)
             @if($replyToMessageId)
                 <div class="chat-reply-preview">
                     <div class="chat-reply-preview-copy"><strong>Respondiendo</strong><span>{{ $replyToMessageText }}</span></div>
@@ -497,15 +503,17 @@
                     <a class="contact-link" href="{{ $link['url'] }}" target="_blank" rel="noopener noreferrer">{{ $link['url'] }}</a>
                 @endforeach
             </div>
-            <div class="contact-profile-section">
-                <h3>Administrar conversación</h3>
-                <button
-                    type="button"
-                    class="contact-profile-action danger"
-                    wire:click="clearChat"
-                    wire:confirm="¿Limpiar el historial de este chat? Esta acción eliminará sus mensajes permanentemente."
-                >Limpiar chat</button>
-            </div>
+            @if($canRespond)
+                <div class="contact-profile-section">
+                    <h3>Administrar conversación</h3>
+                    <button
+                        type="button"
+                        class="contact-profile-action danger"
+                        wire:click="clearChat"
+                        wire:confirm="¿Limpiar el historial de este chat? Esta acción eliminará sus mensajes permanentemente."
+                    >Limpiar chat</button>
+                </div>
+            @endif
         </aside>
     @endif
     <div

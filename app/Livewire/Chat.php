@@ -6,6 +6,7 @@ use App\Models\PostalCampaign;
 use App\Models\PostalCampaignMessage;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppConversationSetting;
+use App\Jobs\ProcessWhatsAppAutoReply;
 use App\Services\WhatsAppCloudApiService;
 use App\Services\WhatsAppTestNumberRegistry;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +69,7 @@ class Chat extends Component
 
     public function setConversationMode(string $mode): void
     {
+        $this->ensureCanRespond();
         abort_unless(in_array($mode, ['global', 'manual', 'ai', 'automatic'], true), 422);
         if (! $this->selectedPhone) return;
 
@@ -76,6 +78,26 @@ class Chat extends Component
             ['mode' => $mode, 'updated_by' => auth()->id()],
         );
         $this->conversationMode = $mode;
+
+        if ($mode !== 'manual') {
+            $latestMessage = WhatsAppMessage::query()
+                ->where('phone', $this->selectedPhone)
+                ->latest('received_at')
+                ->latest('id')
+                ->first();
+
+            if ($latestMessage
+                && $latestMessage->direction === 'inbound'
+                && $latestMessage->message_type === 'text'
+                && $latestMessage->auto_reply_status === 'ignored'
+                && $latestMessage->received_at?->isAfter(now()->subDay())) {
+                $latestMessage->forceFill(['auto_reply_status' => null])->save();
+                ProcessWhatsAppAutoReply::dispatch($latestMessage->id)
+                    ->onConnection('database')
+                    ->onQueue('whatsapp-incoming')
+                    ->delay($latestMessage->received_at->copy()->addMinute());
+            }
+        }
     }
 
     private function loadConversationMode(): void
@@ -117,6 +139,7 @@ class Chat extends Component
 
     public function beginEditMessage(int $id): void
     {
+        $this->ensureCanRespond();
         $chatMessage = $this->findPersonalMessage($id);
         abort_unless($chatMessage->direction === 'outbound' && $chatMessage->message_type === 'text', 403);
 
@@ -127,6 +150,7 @@ class Chat extends Component
 
     public function saveMessageEdit(): void
     {
+        $this->ensureCanRespond();
         $this->validate(['editingMessageText' => ['required', 'string', 'max:4096']]);
 
         $chatMessage = $this->findPersonalMessage((int) $this->editingMessageId);
@@ -145,6 +169,7 @@ class Chat extends Component
 
     public function deleteMessage(int $id): void
     {
+        $this->ensureCanRespond();
         $chatMessage = $this->findPersonalMessage($id);
         $mediaPath = (string) data_get($chatMessage->raw_payload, $chatMessage->message_type.'.local_path', '');
         $chatMessage->delete();
@@ -163,6 +188,7 @@ class Chat extends Component
 
     public function deleteCampaignMessage(int $id): void
     {
+        $this->ensureCanRespond();
         abort_unless($this->selectedPhone, 404);
         $campaignId = PostalCampaignMessage::query()
             ->whereKey($id)
@@ -204,6 +230,7 @@ class Chat extends Component
 
     public function replyToMessage(int $id): void
     {
+        $this->ensureCanRespond();
         $chatMessage = $this->findPersonalMessage($id);
         abort_unless($chatMessage->provider_message_id, 422, 'No se puede responder en el hilo: falta el identificador de WhatsApp.');
 
@@ -229,8 +256,14 @@ class Chat extends Component
             ->firstOrFail();
     }
 
+    private function ensureCanRespond(): void
+    {
+        abort_unless(auth()->user()?->hasPermission('responder-mensajes'), 403);
+    }
+
     public function clearChat(): void
     {
+        $this->ensureCanRespond();
         if (! $this->selectedPhone) {
             return;
         }
@@ -287,6 +320,7 @@ class Chat extends Component
 
     public function sendMessage(WhatsAppCloudApiService $whatsapp): void
     {
+        $this->ensureCanRespond();
         if ($this->attachment) {
             $this->sendAttachment($whatsapp);
             return;
@@ -330,6 +364,7 @@ class Chat extends Component
 
     public function sendAttachment(WhatsAppCloudApiService $whatsapp): void
     {
+        $this->ensureCanRespond();
         $this->validate(['selectedPhone' => ['required', 'string'], 'attachment' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,mp4,3gp,mp3,ogg,aac,m4a,wav,pdf,doc,docx,xls,xlsx,txt', 'max:102400']]);
         $mime = $this->attachment->getMimeType();
         $type = str_starts_with($mime, 'image/') ? 'image' : (str_starts_with($mime, 'video/') ? 'video' : (str_starts_with($mime, 'audio/') ? 'audio' : 'document'));
@@ -440,14 +475,19 @@ class Chat extends Component
             ->map(function (WhatsAppMessage $message): array {
                 $type = $message->message_type;
                 $payload = data_get($message->raw_payload, $type, []);
+                $hasPaymentQr = $message->direction === 'outbound'
+                    && $message->source === 'payment_qr'
+                    && $type === 'image';
 
                 return [
                     'message_id' => $message->id,
                     'type' => $this->messageTypeLabel($type),
                     'description' => data_get($payload, 'filename')
                         ?: data_get($payload, 'caption')
+                        ?: ($hasPaymentQr ? 'QR de pago enviado' : null)
                         ?: 'Archivo multimedia recibido',
-                    'image_url' => in_array($type, ['image', 'sticker'], true) && data_get($payload, 'local_path')
+                    'image_url' => in_array($type, ['image', 'sticker'], true)
+                        && (data_get($payload, 'local_path') || $hasPaymentQr)
                         ? route('whatsapp.media', $message)
                         : null,
                     'received_at' => $message->received_at,
@@ -484,6 +524,8 @@ class Chat extends Component
             'selectedConversationMessages' => $selectedConversationMessages,
             'selectedContactMedia' => $selectedContactMedia,
             'selectedContactLinks' => $selectedContactLinks,
+            'isPaymentOperator' => auth()->user()?->isPaymentOperator() ?? false,
+            'canRespond' => auth()->user()?->hasPermission('responder-mensajes') ?? false,
         ]);
     }
 }

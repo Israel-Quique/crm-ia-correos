@@ -7,11 +7,13 @@ use App\Models\WhatsAppMessage;
 use App\Models\PostalClaim;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Tests\Concerns\ActsAsAdministratorWhenRoleless;
 use Tests\TestCase;
 
 class WhatsAppNotificationsTest extends TestCase
 {
     use RefreshDatabase;
+    use ActsAsAdministratorWhenRoleless;
 
     private const PHONE = '15551234567';
 

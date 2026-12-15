@@ -4,7 +4,7 @@ use App\Models\Module; use App\Models\Role; use App\Models\User; use Illuminate\
 class UserRoleController extends Controller
 {
     public function index() { return redirect()->route('users.index'); }
-    public function users() { return view('users', ['users'=>User::with('roles')->orderBy('name')->get(), 'roles'=>Role::orderBy('name')->get()]); }
+    public function users() { return view('users', ['users'=>User::with('roles')->orderBy('name')->get(), 'roles'=>Role::where('active', true)->orderBy('name')->get()]); }
     public function roles() { return view('roles', ['roles'=>Role::with('permissions.module')->orderBy('name')->get(), 'modules'=>Module::with('permissions')->orderBy('sort_order')->orderBy('name')->get()]); }
     public function storeUser(Request $r) { $d=$r->validate(['name'=>'required|string|max:120','email'=>'required|email|max:255|unique:users,email','password'=>'required|string|min:8','roles'=>'nullable|array','roles.*'=>'exists:roles,id']); $u=User::create($d); $u->roles()->sync($d['roles']??[]); return back()->with('success','Usuario creado correctamente.'); }
     public function updateUser(Request $r, User $user) { $d=$r->validate(['name'=>'required|string|max:120','email'=>'required|email|max:255|unique:users,email,'.$user->id,'password'=>'nullable|string|min:8','roles'=>'nullable|array','roles.*'=>'exists:roles,id']); if(blank($d['password']??null)) unset($d['password']); $user->update($d); $user->roles()->sync($d['roles']??[]); return back()->with('success','Usuario actualizado correctamente.'); }

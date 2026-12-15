@@ -116,7 +116,7 @@
                 <span class="notification-copy">
                     <strong>{{ $notification->contact_name ?: $notification->phone }}</strong>
                     <span>{{ $notification->message ?: '['.$notification->message_type.']' }}</span>
-                    <time>{{ optional($notification->received_at)->timezone('America/La_Paz')->diffForHumans() }}</time>
+                    <time>{{ $notification->received_at?->timezone('America/La_Paz')->diffForHumans() ?? '' }}</time>
                 </span>
             </a>
         @empty
