@@ -2,13 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SyncPostalPackages;
 use App\Livewire\PostalTrackingManager;
 use App\Livewire\TariffManager;
 use App\Models\PostalEvent;
 use App\Models\PostalPackage;
 use App\Models\User;
+use App\Services\PostalApiSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -70,6 +74,65 @@ class PostalOperationsModulesTest extends TestCase
 
         $this->assertDatabaseHas('postal_packages', ['id' => $otherScope->id, 'scope' => 'internacional']);
         $this->assertDatabaseHas('postal_events', ['id' => $event->id]);
+    }
+
+    public function test_tracking_modal_hides_future_events_and_uses_the_latest_valid_event(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $package = $this->createPackage('siop', 'nacional', 'EN000005290SRE');
+        $package->update([
+            'current_event' => 'Paquete entregado exitosamente.',
+            'updated_at_api' => now()->addYear(),
+        ]);
+        PostalEvent::create([
+            'postal_package_id' => $package->id,
+            'source_event' => '295',
+            'event_name' => 'Paquete recibido del cliente.',
+            'event_at' => now()->subDay(),
+        ]);
+        PostalEvent::create([
+            'postal_package_id' => $package->id,
+            'source_event' => '316',
+            'event_name' => 'Paquete entregado exitosamente.',
+            'event_at' => now()->addYear(),
+        ]);
+
+        Livewire::test(PostalTrackingManager::class, ['scope' => 'nacional'])
+            ->call('openPackage', $package->id)
+            ->assertSee('Recorrido en Bolivia')
+            ->assertSee('window.initPostalTrackingMap')
+            ->assertSee('Recibido Origen')
+            ->assertSee('Correos recibió el paquete.')
+            ->assertDontSee('Paquete entregado exitosamente.');
+    }
+
+    public function test_international_tracking_modal_identifies_the_air_route(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $package = $this->createPackage('sitra', 'internacional', 'RR123456789ES');
+        $package->update([
+            'raw_payload' => [
+                'origen' => ['codigo' => 'ES', 'nombre' => 'Spain'],
+                'destino' => ['codigo' => 'BO', 'nombre' => 'Bolivia'],
+            ],
+        ]);
+        PostalEvent::create([
+            'postal_package_id' => $package->id,
+            'source_event' => '130',
+            'event_name' => 'Envío recibido en oficina postal.',
+            'event_at' => now()->subDay(),
+            'raw_payload' => [
+                'oficina' => 'BOSRZA - SANTA CRUZ DE LA SIERRA LC/AO-AVION',
+                'siguiente_oficina' => 'BOLPBA - LA PAZ LC/AO',
+            ],
+        ]);
+
+        Livewire::test(PostalTrackingManager::class, ['scope' => 'internacional'])
+            ->call('openPackage', $package->id)
+            ->assertSee('Ruta internacional')
+            ->assertSee('✈ Internacional')
+            ->assertSee('Trayecto aéreo orientativo')
+            ->assertSee('window.initPostalTrackingMap');
     }
 
     public function test_tracking_table_filters_and_paginates_fourteen_packages(): void
@@ -299,9 +362,52 @@ class PostalOperationsModulesTest extends TestCase
     public function test_tracking_module_can_sync_the_selected_national_api(): void
     {
         $this->actingAs(User::factory()->create());
+        Queue::fake();
+
+        Livewire::test(PostalTrackingManager::class, ['scope' => 'nacional'])
+            ->call('openSyncModal')
+            ->assertSee('role="dialog"', false)
+            ->assertSee('Iniciar sincronización')
+            ->set('from', now()->toDateString())
+            ->set('to', now()->toDateString())
+            ->call('syncNow')
+            ->assertHasNoErrors()
+            ->assertSee('Sincronizar nacional')
+            ->assertSee('La sincronización se agregó a la cola')
+            ->assertSet('syncStatus', 'queued');
+
+        Queue::assertPushed(SyncPostalPackages::class, fn (SyncPostalPackages $job): bool => $job->scope === 'nacional'
+            && $job->from === now()->toDateString()
+            && $job->to === now()->toDateString());
+    }
+
+    public function test_tracking_module_can_sync_the_selected_international_api(): void
+    {
+        $this->actingAs(User::factory()->create());
+        Queue::fake();
+
+        Livewire::test(PostalTrackingManager::class, ['scope' => 'internacional'])
+            ->call('openSyncModal')
+            ->assertSee('role="dialog"', false)
+            ->set('from', now()->toDateString())
+            ->set('to', now()->toDateString())
+            ->call('syncNow')
+            ->assertHasNoErrors()
+            ->assertSee('Sincronizar internacional')
+            ->assertSee('La sincronización se agregó a la cola')
+            ->assertSet('syncStatus', 'queued');
+
+        Queue::assertPushed(SyncPostalPackages::class, fn (SyncPostalPackages $job): bool => $job->scope === 'internacional'
+            && $job->from === now()->toDateString()
+            && $job->to === now()->toDateString());
+    }
+
+    public function test_postal_sync_job_updates_packages_and_reports_completion(): void
+    {
         config([
             'services.postal.siop_url' => 'https://siop.test/api/packages',
             'services.postal.siop_token' => 'test-token',
+            'services.postal.page_delay_ms' => 0,
         ]);
         Http::fake([
             'siop.test/*' => Http::response([
@@ -314,17 +420,9 @@ class PostalOperationsModulesTest extends TestCase
             ]),
         ]);
 
-        Livewire::test(PostalTrackingManager::class, ['scope' => 'nacional'])
-            ->call('openSyncModal')
-            ->assertSee('role="dialog"', false)
-            ->assertSee('Iniciar sincronización')
-            ->set('from', now()->toDateString())
-            ->set('to', now()->toDateString())
-            ->call('syncNow')
-            ->assertHasNoErrors()
-            ->assertSee('Sincronizar nacional')
-            ->assertSee('SIOP: sincronización completada')
-            ->assertSee('Paquetes recibidos: 1');
+        $runId = 'postal-sync-test-run';
+        (new SyncPostalPackages($runId, 'nacional', now()->toDateString(), now()->toDateString(), true))
+            ->handle(app(PostalApiSyncService::class));
 
         $this->assertDatabaseHas('postal_packages', [
             'source' => 'siop',
@@ -332,45 +430,32 @@ class PostalOperationsModulesTest extends TestCase
             'external_id' => 'sync-package-1',
             'tracking_number' => 'NA987654321',
         ]);
+        $this->assertSame('completed', Cache::get('postal-sync-run:'.$runId)['status']);
+        $this->assertSame(1, Cache::get('postal-sync-run:'.$runId)['result']['received']);
         Http::assertSent(fn ($request) => str_contains($request->url(), 'siop.test'));
     }
 
-    public function test_tracking_module_can_sync_the_selected_international_api(): void
+    public function test_tracking_sync_status_finishes_the_livewire_poll(): void
     {
         $this->actingAs(User::factory()->create());
-        config([
-            'services.postal.sitra_url' => 'https://sitra.test/api/packages',
-            'services.postal.sitra_token' => 'test-token',
-        ]);
-        Http::fake([
-            'sitra.test/*' => Http::response([
-                'data' => [[
-                    'id' => 'sync-international-package-1',
-                    'tracking_number' => 'RR123456789XX',
-                    'updated_at' => now()->toIso8601String(),
-                    'status' => 'En tránsito',
-                ]],
-            ]),
-        ]);
+        Cache::put('postal-sync-run:completed-run', [
+            'status' => 'completed',
+            'scope' => 'nacional',
+            'result' => [
+                'received' => 12,
+                'created' => 3,
+                'updated' => 9,
+                'pages' => 1,
+            ],
+        ], now()->addDay());
 
-        Livewire::test(PostalTrackingManager::class, ['scope' => 'internacional'])
+        Livewire::test(PostalTrackingManager::class, ['scope' => 'nacional'])
             ->call('openSyncModal')
-            ->assertSee('role="dialog"', false)
-            ->set('from', now()->toDateString())
-            ->set('to', now()->toDateString())
-            ->call('syncNow')
-            ->assertHasNoErrors()
-            ->assertSee('Sincronizar internacional')
-            ->assertSee('SITRA: sincronización completada')
-            ->assertSee('Paquetes recibidos: 1');
-
-        $this->assertDatabaseHas('postal_packages', [
-            'source' => 'sitra',
-            'scope' => 'internacional',
-            'external_id' => 'sync-international-package-1',
-            'tracking_number' => 'RR123456789XX',
-        ]);
-        Http::assertSent(fn ($request) => str_contains($request->url(), 'sitra.test'));
+            ->set('syncRunId', 'completed-run')
+            ->call('refreshSyncStatus')
+            ->assertSet('syncRunId', null)
+            ->assertSet('syncNotice', 'SIOP: sincronización completada. Paquetes recibidos: 12; nuevos: 3; actualizados: 9; páginas: 1.')
+            ->assertSee('Paquetes recibidos: 12');
     }
 
     public function test_tariff_module_loads_delivery_express_rates_from_the_configured_api(): void

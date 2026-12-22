@@ -1,13 +1,6 @@
 <?php
 
 return [
-    'ollama' => [
-        'url' => env('OLLAMA_URL', 'http://127.0.0.1:11434'),
-        'model' => env('OLLAMA_MODEL', 'llama3.2:3b'),
-        'timeout' => env('OLLAMA_TIMEOUT', 300),
-        'temperature' => env('OLLAMA_TEMPERATURE', 0.2),
-        'num_predict' => env('OLLAMA_NUM_PREDICT', 512),
-    ],
     'postar' => [
         'url' => env('EMS_CALCULATOR_API_URL', 'https://postar.correos.gob.bo/api/calcular'),
         'timeout' => env('POSTAR_TIMEOUT', 15),
@@ -22,6 +15,8 @@ return [
     'crm_api' => [
         'url' => env('CRM_API_URL'),
         'token' => env('CRM_API_TOKEN'),
+        'contacts_url' => env('PAQUETES_CONTACTOS_API_URL', 'https://dev.correos.gob.bo:18100/api/paquetes-contactos'),
+        'contacts_token' => env('PAQUETES_CONTACTOS_API_TOKEN', env('CRM_API_TOKEN')),
         'timeout' => env('CRM_API_TIMEOUT', 60),
     ],
     'postal' => [

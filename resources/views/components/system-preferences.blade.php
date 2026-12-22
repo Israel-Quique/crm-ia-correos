@@ -1,6 +1,5 @@
 @php
     $whatsappTestMode = filter_var(\Illuminate\Support\Facades\DB::table('app_settings')->where('key', 'test_mode')->value('value') ?? '1', FILTER_VALIDATE_BOOLEAN);
-    $whatsappAiEnabled = filter_var(\Illuminate\Support\Facades\DB::table('app_settings')->where('key', 'ai_enabled')->value('value') ?? '1', FILTER_VALIDATE_BOOLEAN);
     $automaticResponsesEnabled = filter_var(\Illuminate\Support\Facades\DB::table('app_settings')->where('key', 'automatic_responses_enabled')->value('value') ?? '1', FILTER_VALIDATE_BOOLEAN);
     $confirmActions = filter_var(\Illuminate\Support\Facades\DB::table('app_settings')->where('key', 'confirm_actions')->value('value') ?? '1', FILTER_VALIDATE_BOOLEAN);
 @endphp
@@ -13,11 +12,6 @@
         <span class="setting-icon">✎</span>
         <span class="setting-copy"><strong>Modo prueba</strong><small>Limita las respuestas automáticas al número de prueba configurado.</small></span>
         <span class="switch"><input id="testMode" type="checkbox" @checked($whatsappTestMode)><i></i></span>
-    </label>
-    <label class="setting-row">
-        <span class="setting-icon">♙</span>
-        <span class="setting-copy"><strong>Asistente IA</strong><small>Permite que la IA genere respuestas cuando ninguna regla automática coincide.</small></span>
-        <span class="switch"><input id="aiMode" type="checkbox" @checked($whatsappAiEnabled)><i></i></span>
     </label>
     <label class="setting-row">
         <span class="setting-icon">↻</span>
@@ -66,7 +60,6 @@ body:not(.night-mode) .system-preferences-card .setting-copy strong{color:#17203
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
     const serverPreferences = {
         testMode: @json($whatsappTestMode),
-        aiMode: @json($whatsappAiEnabled),
         automaticResponsesMode: @json($automaticResponsesEnabled),
         confirmActions: @json($confirmActions),
     };
@@ -75,7 +68,6 @@ body:not(.night-mode) .system-preferences-card .setting-copy strong{color:#17203
     button.addEventListener('click', async () => {
         const values = {
             test_mode: root.querySelector('#testMode').checked,
-            ai_enabled: root.querySelector('#aiMode').checked,
             automatic_responses_enabled: root.querySelector('#automaticResponsesMode').checked,
             confirm_actions: root.querySelector('#confirmActions').checked,
         };
@@ -99,7 +91,6 @@ body:not(.night-mode) .system-preferences-card .setting-copy strong{color:#17203
             }
             await response.json();
             localStorage.setItem('crm-testMode', String(values.test_mode));
-            localStorage.setItem('crm-aiMode', String(values.ai_enabled));
             localStorage.setItem('crm-automaticResponsesMode', String(values.automatic_responses_enabled));
             localStorage.setItem('crm-confirmActions', String(values.confirm_actions));
             message.style.color = '#4ade80';

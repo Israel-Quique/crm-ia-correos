@@ -1,5 +1,6 @@
 <?php
 namespace App\Livewire;
+use App\Models\EmailEventTemplate;
 use App\Jobs\SyncCdsDeclarationsForCampaign;
 use App\Jobs\SendPostalCampaignMessages;
 use App\Models\PostalPackage;
@@ -8,14 +9,23 @@ use App\Models\PostalCampaignTemplate;
 use App\Services\WhatsAppTestNumberRegistry;
 use App\Services\PostalApiSyncService;
 use App\Services\PostalEventPresenter;
+use App\Services\EmailHtmlSanitizer;
+use App\Services\EmailEventEmailRenderer;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Livewire\WithFileUploads;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class PostalCampaignManager extends Component
 {
-    use WithPagination;
+    private const KNOWN_RECIPIENT_EMAILS = [
+        'ivan robles' => 'ivan.robles@correos.gob.bo',
+        'patrick penaloza' => 'patrick.penaloza@correos.gob.bo',
+    ];
+
+    use WithPagination, WithFileUploads;
     private ?Collection $basePackages = null;
     private ?Collection $filteredPackages = null;
     // Debe ser público para que Livewire lo conserve entre peticiones.
@@ -26,19 +36,251 @@ class PostalCampaignManager extends Component
     public bool $filtersApplied = false;
     public ?string $cdsSyncNotice = null;
     public bool $modalMode = false;
+    public bool $importMode = false;
     public array $selectedEvents=[]; public string $eventFilter=''; public string $scope='nacional'; public string $source='all'; public string $from=''; public string $to=''; public int $limit=50; public string $campaignName='Campana postal'; public int $intervalSeconds=30; public bool $testMode=true; public string $template='Hola {recipient}, tu paquete {tracking_number} esta en estado {current_event}.'; public ?int $editingCampaignId=null; public string $editingCampaignName='';
     public string $campaignType = 'operativa';
+    public string $channel = 'whatsapp';
+    public $campaignFile = null;
+    public ?string $campaignFileMessage = null;
+    public array $importPreview = [];
+    public bool $showImportPreview = false;
+    public int $importRows = 0;
+    public int $importEmails = 0;
+    public bool $emailEventMode = false;
+    public string $emailSubject = '';
 
-    public function mount(string $scope='nacional', bool $modalMode = false): void
+    private function channelLabel(): string
+    {
+        return match ($this->channel) {
+            'sms' => 'SMS',
+            'email' => 'correo electrónico',
+            default => 'WhatsApp',
+        };
+    }
+
+    public function mount(string $scope='nacional', bool $modalMode = false, string $channel = 'whatsapp', bool $importMode = false): void
     {
         $this->scope = in_array($scope, ['nacional', 'internacional'], true) ? $scope : 'nacional';
         $this->source = $this->scope === 'nacional' ? 'siop' : 'sitra';
         $this->modalMode = $modalMode;
+        $this->importMode = $importMode;
+        $this->channel = in_array($channel, ['whatsapp', 'sms', 'email'], true) ? $channel : 'whatsapp';
+        $this->emailEventMode = $this->importMode && $this->channel === 'email';
         $this->from = ($this->modalMode ? now() : now()->startOfMonth())->format('Y-m-d');
         $this->to = now()->format('Y-m-d');
         if ($this->modalMode) {
             $this->testMode = false;
         }
+    }
+
+    public function updatedCampaignFile(): void
+    {
+        $this->resetValidation('campaignFile');
+        $this->showImportPreview = false;
+        $this->importPreview = [];
+        $this->importRows = 0;
+        $this->importEmails = 0;
+        $this->validate([
+            'campaignFile' => ['file', 'mimes:xlsx,csv,txt', 'max:10240'],
+        ], [
+            'campaignFile.mimes' => 'Selecciona un archivo Excel o CSV válido.',
+            'campaignFile.max' => 'El archivo no puede superar los 10 MB.',
+        ]);
+
+        $this->campaignFileMessage = 'Archivo cargado y analizado.';
+        if ($this->channel === 'email') {
+            $this->previewCampaignImport();
+        }
+    }
+
+    public function previewCampaignImport(): void
+    {
+        $rows = $this->readCampaignImportRows();
+        if ($rows === []) {
+            return;
+        }
+
+        $this->importRows = count($rows);
+        $this->importEmails = collect($rows)
+            ->filter(fn (array $row): bool => filter_var($row['email'], FILTER_VALIDATE_EMAIL))
+            ->count();
+        $this->importPreview = array_slice($rows, 0, 100);
+        $this->showImportPreview = true;
+    }
+
+    private function readCampaignImportRows(): array
+    {
+        $this->validate(['campaignFile' => ['required', 'file', 'mimes:xlsx,csv,txt', 'max:10240']]);
+        $path = $this->campaignFile->getRealPath();
+        $extension = strtolower($this->campaignFile->getClientOriginalExtension());
+        $rows = $extension === 'xlsx' ? $this->readXlsxRows($path) : $this->readCsvRows($path);
+
+        if ($rows === []) {
+            $this->addError('campaignFile', 'El archivo no contiene filas con datos.');
+            return [];
+        }
+
+        $headers = array_map(static fn ($value): string => strtr(mb_strtolower(trim((string) $value)), ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']), array_shift($rows));
+        $nameIndex = array_search('consignee', $headers, true);
+        $emailIndex = null;
+        $trackingIndex = null;
+        foreach ($headers as $index => $header) {
+            if (in_array($header, ['email', 'correo', 'correo electronico', 'correo electrónico'], true)) {
+                $emailIndex = $index;
+            }
+            if (in_array($header, ['tracking_number', 'tracking number', 'tracking', 'guia', 'numero guia', 'numero de guia', 'codigo de seguimiento'], true)) {
+                $trackingIndex = $index;
+            }
+        }
+
+        if ($nameIndex === false) {
+            $this->addError('campaignFile', 'No se encontró la columna Consignee.');
+            return [];
+        }
+
+        return collect($rows)->filter(fn ($row) => trim((string) ($row[$nameIndex] ?? '')) !== '')
+            ->map(function ($row) use ($nameIndex, $emailIndex, $trackingIndex): array {
+                $fullName = preg_replace('/\s+/', ' ', trim((string) ($row[$nameIndex] ?? '')));
+                $parts = preg_split('/\s+/', $fullName, -1, PREG_SPLIT_NO_EMPTY);
+                $firstName = $parts[0] ?? '';
+                $firstSurname = $parts[count($parts) >= 4 ? 2 : 1] ?? '';
+                $email = $emailIndex === null ? '' : trim((string) ($row[$emailIndex] ?? ''));
+                $email = $this->extractEmail($email);
+                if ($email === '') {
+                    foreach ($row as $value) {
+                        $candidate = $this->extractEmail((string) $value);
+                        if ($candidate !== '') { $email = $candidate; break; }
+                    }
+                }
+                if ($email === '') {
+                    $email = self::KNOWN_RECIPIENT_EMAILS[$this->normalizeContactName($firstName.' '.$firstSurname)] ?? '';
+                }
+
+                return [
+                    'name' => $fullName,
+                    'first_name' => $firstName,
+                    'first_surname' => $firstSurname,
+                    'email' => $email,
+                    'tracking_number' => $trackingIndex === null ? '' : trim((string) ($row[$trackingIndex] ?? '')),
+                ];
+            })->values()->all();
+    }
+
+    private function normalizeContactName(string $name): string
+    {
+        $name = mb_strtolower(trim($name));
+        $name = strtr($name, [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u',
+            'ü' => 'u', 'ñ' => 'n',
+        ]);
+        $name = preg_replace('/[^a-z0-9]+/', ' ', $name) ?? '';
+
+        return trim(preg_replace('/\s+/', ' ', $name) ?? '');
+    }
+
+    private function extractEmail(string $value): string
+    {
+        $value = urldecode(str_replace('mailto:', '', $value));
+        preg_match_all('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $value, $matches);
+
+        foreach ($matches[0] ?? [] as $candidate) {
+            $candidate = strtolower(trim($candidate, " \t\n\r\0\x0B.,;:<>\"'()[]{}"));
+            if (filter_var($candidate, FILTER_VALIDATE_EMAIL)) {
+                return $candidate;
+            }
+        }
+
+        return '';
+    }
+
+    private function readCsvRows(string $path): array
+    {
+        $handle = fopen($path, 'rb');
+        $rows = [];
+        while (($row = fgetcsv($handle)) !== false) $rows[] = $row;
+        fclose($handle);
+        return $rows;
+    }
+
+    private function readXlsxRows(string $path): array
+    {
+        $zip = new \ZipArchive();
+        abort_unless($zip->open($path) === true, 422, 'No se pudo leer el archivo Excel.');
+        $shared = [];
+        if (($xml = $zip->getFromName('xl/sharedStrings.xml')) !== false) {
+            $document = simplexml_load_string($xml);
+            foreach ($document->si as $item) {
+                $shared[] = $this->readXlsxText($item);
+            }
+        }
+
+        $hyperlinkTargets = [];
+        $relationshipsXml = $zip->getFromName('xl/worksheets/_rels/sheet1.xml.rels');
+        if ($relationshipsXml !== false) {
+            $relationships = simplexml_load_string($relationshipsXml);
+            $targetsById = [];
+            foreach ($relationships->Relationship as $relationship) {
+                $targetsById[(string) $relationship['Id']] = (string) $relationship['Target'];
+            }
+
+            $relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+            $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $linkedSheet = $sheetXml === false ? false : simplexml_load_string($sheetXml);
+            if ($linkedSheet !== false) {
+                foreach ($linkedSheet->hyperlinks->hyperlink ?? [] as $hyperlink) {
+                    $attributes = $hyperlink->attributes($relationshipNamespace);
+                    $relationshipId = (string) ($attributes['id'] ?? '');
+                    $target = $targetsById[$relationshipId] ?? '';
+                    if ($target !== '') {
+                        $hyperlinkTargets[(string) $hyperlink['ref']] = $target;
+                    }
+                }
+            }
+        }
+
+        $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+        $sheet = $sheetXml === false ? false : simplexml_load_string($sheetXml);
+        abort_unless($sheet !== false, 422, 'No se pudo leer la primera hoja del archivo Excel.');
+        $rows = [];
+        foreach ($sheet->sheetData->row as $row) {
+            $values = [];
+            foreach ($row->c as $cell) {
+                $reference = (string) $cell['r'];
+                preg_match('/([A-Z]+)\d+/', $reference, $match);
+                $column = 0;
+                foreach (str_split($match[1] ?? 'A') as $letter) $column = $column * 26 + ord($letter) - 64;
+                $value = (string) $cell->v;
+                if ((string) $cell['t'] === 's') {
+                    $value = $shared[(int) $value] ?? '';
+                } elseif ((string) $cell['t'] === 'inlineStr') {
+                    $value = $this->readXlsxText($cell->is);
+                }
+
+                $value .= ' '.(string) ($cell->f ?? '');
+                $value .= ' '.($hyperlinkTargets[$reference] ?? '');
+                $values[$column - 1] = $value;
+            }
+            ksort($values);
+            $rows[] = $values === []
+                ? []
+                : array_map(static fn (int $column): string => $values[$column] ?? '', range(0, max(array_keys($values))));
+        }
+        $zip->close();
+        return $rows;
+    }
+
+    private function readXlsxText(\SimpleXMLElement $node): string
+    {
+        if (isset($node->t)) {
+            return (string) $node->t;
+        }
+
+        $text = '';
+        foreach ($node->r as $run) {
+            $text .= (string) $run->t;
+        }
+
+        return $text;
     }
 
     public function updating($field): void
@@ -51,6 +293,23 @@ class PostalCampaignManager extends Component
 
     public function updated($property): void
     {
+        if ($this->importMode) {
+            if ($property === 'scope') {
+                $this->eventFilter = '';
+            }
+
+            if (in_array($property, ['scope', 'eventFilter', 'emailEventMode'], true)) {
+                if ($this->emailEventMode) {
+                    $this->loadEmailEventTemplate();
+                } elseif ($property === 'emailEventMode') {
+                    $this->emailSubject = '';
+                    $this->template = 'Hola {recipient}, tu paquete {tracking_number} esta en estado {current_event}.';
+                }
+            }
+
+            return;
+        }
+
         if (! $this->modalMode || ! in_array($property, ['scope', 'from', 'to', 'eventFilter', 'testMode', 'limit', 'originDepartment', 'destinationDepartment'], true)) {
             return;
         }
@@ -78,6 +337,29 @@ class PostalCampaignManager extends Component
         }
 
         $this->applyFilters($property === 'eventFilter');
+    }
+
+    public function getEmailEventCategoriesProperty(): array
+    {
+        return app(PostalEventPresenter::class)->categories($this->scope);
+    }
+
+    private function loadEmailEventTemplate(): void
+    {
+        if (! $this->emailEventMode || $this->eventFilter === '') {
+            $this->emailSubject = '';
+            $this->template = '';
+
+            return;
+        }
+
+        $template = EmailEventTemplate::query()
+            ->where('scope', $this->scope)
+            ->where('category', $this->eventFilter)
+            ->first();
+
+        $this->emailSubject = $template?->subject ?? '';
+        $this->template = $template?->body ?? '';
     }
 
     private function resetPackageCache(bool $resetSummary = true, bool $resetBase = true): void
@@ -216,6 +498,10 @@ class PostalCampaignManager extends Component
         if ($this->scope === 'internacional') array_unshift($paths, 'cds_phone', 'raw_payload.declaracion_cds.objetos.0.declaraciones.0.destinatario_declarado.telefono', 'raw_payload.declaracion_cds.objetos.0.declaraciones.0.destinatario_declarado.celular', 'raw_payload.declaracion_cds.objetos.0.declaraciones.0.campos.RTel');
         return $this->firstValue($package, $paths);
     }
+    public function displayEmail(PostalPackage $package): string
+    {
+        return $this->firstValue($package, ['email']);
+    }
     private function firstValue(PostalPackage $package, array $paths): string
     {
         foreach ($paths as $path) {
@@ -233,19 +519,24 @@ class PostalCampaignManager extends Component
     }
     private function packageQuery()
     {
-        $driver = \Illuminate\Support\Facades\DB::connection()->getDriverName();
-        $phoneCondition = match ($driver) {
-            'mysql', 'mariadb' => "length(trim(coalesce(%s, ''))) >= 7 AND coalesce(%s, '') regexp '[0-9]'",
-            default => "length(trim(coalesce(%s, ''))) >= 7 AND coalesce(%s, '') ~ '[0-9]'",
-        };
-        $jsonPhoneExpressions = $this->jsonPhoneExpressions();
-        if ($this->scope === 'nacional') $jsonPhoneExpressions = array_values(array_filter($jsonPhoneExpressions, fn (string $expression): bool => ! str_contains($expression, 'declaracion_cds')));
-
         $q = PostalPackage::where('scope', $this->scope)
             ->where('source', $this->scope === 'nacional' ? 'siop' : 'sitra')
             ->whereNotNull('tracking_number')
-            ->whereRaw("trim(tracking_number) <> ''")
-            ->where(function ($phoneQuery) use ($phoneCondition, $jsonPhoneExpressions) {
+            ->whereRaw("trim(tracking_number) <> ''");
+
+        if ($this->channel === 'email') {
+            $q->whereNotNull('email')
+                ->whereRaw("trim(email) <> ''");
+        } else {
+            $driver = \Illuminate\Support\Facades\DB::connection()->getDriverName();
+            $phoneCondition = match ($driver) {
+                'mysql', 'mariadb' => "length(trim(coalesce(%s, ''))) >= 7 AND coalesce(%s, '') regexp '[0-9]'",
+                default => "length(trim(coalesce(%s, ''))) >= 7 AND coalesce(%s, '') ~ '[0-9]'",
+            };
+            $jsonPhoneExpressions = $this->jsonPhoneExpressions();
+            if ($this->scope === 'nacional') $jsonPhoneExpressions = array_values(array_filter($jsonPhoneExpressions, fn (string $expression): bool => ! str_contains($expression, 'declaracion_cds')));
+
+            $q->where(function ($phoneQuery) use ($phoneCondition, $jsonPhoneExpressions) {
                 $phoneQuery->whereRaw(sprintf($phoneCondition, 'phone', 'phone'));
                 if ($this->scope === 'internacional') {
                     $phoneQuery->orWhereRaw(sprintf($phoneCondition, 'cds_phone', 'cds_phone'));
@@ -254,6 +545,7 @@ class PostalCampaignManager extends Component
                     $phoneQuery->orWhereRaw(sprintf($phoneCondition, $expression, $expression));
                 }
             });
+        }
 
         $dateExpression = 'COALESCE(postal_packages.updated_at_api, (SELECT MAX(postal_events.event_at) FROM postal_events WHERE postal_events.postal_package_id = postal_packages.id), postal_packages.updated_at)';
         if ($this->from) {
@@ -388,7 +680,7 @@ class PostalCampaignManager extends Component
         $query = $this->packageQuery()
             ->select([
                 'id', 'source', 'scope', 'external_id', 'tracking_number', 'recipient',
-                'phone', 'cds_recipient', 'cds_phone', 'current_event', 'destination_branch',
+                'phone', 'email', 'cds_recipient', 'cds_phone', 'current_event', 'destination_branch',
                 'updated_at_api', 'updated_at',
             ])
             ->with(['latestEvent' => fn ($query) => $query->select([
@@ -414,7 +706,14 @@ class PostalCampaignManager extends Component
             }
         }
 
-        return $this->basePackages = $query->get();
+        $packages = $query->get();
+        if ($this->channel === 'email') {
+            $packages = $packages
+                ->filter(fn (PostalPackage $package): bool => filter_var(trim((string) $package->email), FILTER_VALIDATE_EMAIL) !== false)
+                ->values();
+        }
+
+        return $this->basePackages = $packages;
     }
 
     private function departmentFilteredPackages(): Collection
@@ -453,7 +752,7 @@ class PostalCampaignManager extends Component
             });
         }
 
-        if ($this->testMode) {
+        if ($this->testMode && $this->channel !== 'email') {
             $allowedNumbers = array_fill_keys(app(WhatsAppTestNumberRegistry::class)->all(), true);
             $items = $items->filter(function (PostalPackage $package) use ($allowedNumbers): bool {
                 $phone = preg_replace('/\D+/', '', $this->displayPhone($package)) ?? '';
@@ -652,6 +951,15 @@ class PostalCampaignManager extends Component
     public function getTotalFilteredProperty(): int{return $this->modalMode ? $this->filteredPackageCollection()->count() : min($this->limit,$this->filteredPackageCollection()->count());}public function getVisibleProperty(): int{return$this->packages->count();}
     public function prepareCampaign(): void
     {
+        if ($this->importMode) {
+            $this->prepareImportedEmailCampaign();
+            return;
+        }
+
+        if ($this->channel === 'email' && $this->campaignFile && $this->importEmails < 1) {
+            $this->addError('campaignFile', 'Previsualiza un Excel con una columna Email o Correo válida antes de crear la campaña.');
+            return;
+        }
         if ($this->modalMode && ! $this->filtersApplied) {
             $this->applyFilters();
         }
@@ -663,8 +971,10 @@ class PostalCampaignManager extends Component
             'from' => 'nullable|date',
             'to' => 'nullable|date|after_or_equal:from',
             'intervalSeconds' => 'required|integer|min:30',
-            'template' => 'required|string',
         ];
+        if ($this->channel !== 'email') {
+            $rules['template'] = 'required|string';
+        }
         if (! $this->modalMode) {
             $rules['limit'] = 'required|integer|min:0|max:1000';
         }
@@ -677,16 +987,51 @@ class PostalCampaignManager extends Component
         if ($packages->isEmpty()) {
             session()->flash(
                 'campaignError',
-                $this->testMode
-                    ? 'No hay paquetes que coincidan con los filtros y cuyos teléfonos estén registrados en Números de prueba.'
-                    : 'No hay paquetes con teléfono que coincidan con los filtros para crear la campaña.',
+                $this->channel === 'email'
+                    ? 'No hay paquetes con una dirección de correo electrónico válida que coincidan con los filtros.'
+                    : ($this->testMode
+                        ? 'No hay paquetes que coincidan con los filtros y cuyos teléfonos estén registrados en Números de prueba.'
+                        : 'No hay paquetes con teléfono que coincidan con los filtros para crear la campaña.'),
             );
             return;
+        }
+
+        $emailTemplates = collect();
+        $emailCategoryByPackage = [];
+        if ($this->channel === 'email') {
+            $emailTemplates = EmailEventTemplate::query()
+                ->where('scope', $this->scope)
+                ->get()
+                ->keyBy('category');
+            $eventPresenter = app(PostalEventPresenter::class);
+            $missingCategories = [];
+
+            foreach ($packages as $package) {
+                $category = $eventPresenter->currentCategory($package);
+                if ($category === null || ! $emailTemplates->has($category)) {
+                    $missingCategories[] = $category ?? 'Sin movimientos o sin clasificación confiable';
+                    continue;
+                }
+
+                $emailCategoryByPackage[$package->id] = $category;
+            }
+
+            if ($missingCategories !== []) {
+                $categories = collect($missingCategories)->unique()->sort()->implode(', ');
+                session()->flash(
+                    'campaignError',
+                    "No se creó la campaña: faltan correos personalizados para estos eventos: {$categories}.",
+                );
+
+                return;
+            }
         }
 
         $campaign = PostalCampaign::create([
             'user_id' => auth()->id(),
             'name' => $this->campaignName,
+            'email_subject' => $this->channel === 'email' ? $this->campaignName : null,
+            'channel' => $this->channel,
             'campaign_type' => $this->campaignType,
             'filters' => [
                 'scope' => $this->scope,
@@ -696,12 +1041,15 @@ class PostalCampaignManager extends Component
                 'limit' => $this->modalMode ? $packages->count() : $this->limit,
                 'origin_department' => $this->originDepartment ?: null,
                 'destination_department' => $this->destinationDepartment ?: null,
+                'email_event_template' => $this->channel === 'email',
             ],
-            'events' => $this->selectedEvents,
+            'events' => $this->channel === 'email'
+                ? collect($emailCategoryByPackage)->unique()->values()->all()
+                : $this->selectedEvents,
             'template' => $this->template,
             'interval_seconds' => $this->intervalSeconds,
             'test_mode' => $this->testMode,
-            'status' => $this->modalMode ? 'sending' : 'prepared',
+            'status' => $this->modalMode && $this->channel === 'whatsapp' ? 'sending' : 'prepared',
             'total' => $packages->count(),
             'pending' => $packages->count(),
         ]);
@@ -713,28 +1061,203 @@ class PostalCampaignManager extends Component
             ->pluck('template', 'category');
 
         foreach ($packages as $package) {
-            $phone = $this->displayPhone($package);
-            $messageTemplate = $categoryTemplates->get($this->messageCategoryForPackage($package), $this->template);
-            $campaign->messages()->create([
+            $message = [
                 'postal_package_id' => $package->id,
-                'phone' => $phone === '—' ? null : $phone,
-                'message' => strtr($messageTemplate, [
+            ];
+            $tokens = [
                     '{recipient}' => $this->displayRecipient($package) === '—' ? 'cliente' : $this->displayRecipient($package),
                     '{tracking_number}' => $package->tracking_number,
                     '{current_event}' => $package->current_event ?? 'actualizado',
                     '{campaign_name}' => $this->campaignName,
                     '{destination_branch}' => $package->destination_branch ?: 'la sucursal de destino',
-                ]),
-            ]);
+            ];
+
+            if ($this->channel === 'email') {
+                $emailTemplate = $emailTemplates->get($emailCategoryByPackage[$package->id]);
+                $emailSubject = trim(preg_replace(
+                    '/[\r\n]+/',
+                    ' ',
+                    strip_tags(strtr($emailTemplate->subject, $tokens)),
+                ) ?? '');
+                $emailSubject = $emailSubject !== '' ? $emailSubject : $this->campaignName;
+                $emailBody = strtr(
+                    $emailTemplate->body,
+                    array_map(static fn (string $value): string => e($value), $tokens),
+                );
+
+                $message += [
+                    'email' => $this->displayEmail($package),
+                    'email_subject' => $emailSubject,
+                    'body_format' => 'html',
+                    'message' => app(EmailEventEmailRenderer::class)->render($emailSubject, $emailBody, false),
+                ];
+            } else {
+                $phone = $this->displayPhone($package);
+                $message += [
+                    'phone' => $phone === '—' ? null : $phone,
+                    'message' => strtr(
+                        $categoryTemplates->get($this->messageCategoryForPackage($package), $this->template),
+                        $tokens,
+                    ),
+                ];
+            }
+
+            $campaign->messages()->create($message);
         }
 
         if ($this->modalMode) {
-            session()->flash('campaignCreated', "Campaña creada y envío automático iniciado para {$packages->count()} paquetes.");
-            $this->dispatch('campaign-created', count: $packages->count());
+            session()->flash(
+                'campaignCreated',
+                $this->channel === 'email'
+                    ? "Campaña de correo preparada para {$packages->count()} paquetes."
+                    : "Campaña creada y envío automático iniciado para {$packages->count()} paquetes.",
+            );
+            $this->dispatch('campaign-created', count: $campaign->total);
             $this->dispatch('campaign-modal-close');
         } else {
             session()->flash('campaignCreated', "Campaña preparada con {$packages->count()} paquetes.");
         }
+    }
+
+    private function prepareImportedEmailCampaign(): void
+    {
+        abort_unless($this->channel === 'email', 404);
+
+        $rules = [
+            'campaignName' => 'required|string|max:120',
+            'campaignType' => 'required|in:operativa,promocional',
+            'intervalSeconds' => 'required|integer|min:30',
+            'template' => 'required|string|max:50000',
+        ];
+        if ($this->emailEventMode) {
+            $rules['scope'] = 'required|in:nacional,internacional';
+            $rules['eventFilter'] = ['required', \Illuminate\Validation\Rule::in($this->emailEventCategories)];
+            $rules['emailSubject'] = 'required|string|max:255';
+        }
+        $this->validate($rules);
+
+        if ($this->emailEventMode && ! EmailEventTemplate::query()
+            ->where('scope', $this->scope)
+            ->where('category', $this->eventFilter)
+            ->exists()) {
+            $this->addError('eventFilter', 'Primero crea y guarda el correo personalizado de este evento.');
+
+            return;
+        }
+
+        $rows = $this->readCampaignImportRows();
+        if ($rows === []) {
+            return;
+        }
+
+        $recipients = collect($rows)
+            ->filter(fn (array $row): bool => filter_var($row['email'], FILTER_VALIDATE_EMAIL))
+            ->values();
+
+        if ($recipients->isEmpty()) {
+            $this->addError('campaignFile', 'No se encontraron destinatarios con un correo válido.');
+            return;
+        }
+
+        $templateBody = $this->emailEventMode
+            ? app(EmailHtmlSanitizer::class)->sanitize($this->template)
+            : $this->template;
+        if ($this->emailEventMode && trim(html_entity_decode(strip_tags($templateBody), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '') {
+            $this->addError('template', 'El correo personalizado no tiene contenido visible.');
+
+            return;
+        }
+
+        $packageByTracking = collect();
+        if ($this->emailEventMode) {
+            $trackingNumbers = $recipients->pluck('tracking_number')->filter()->unique()->values();
+            if ($trackingNumbers->isNotEmpty()) {
+                $packageByTracking = PostalPackage::query()
+                    ->where('scope', $this->scope)
+                    ->whereIn('tracking_number', $trackingNumbers)
+                    ->get(['tracking_number', 'destination_branch'])
+                    ->keyBy('tracking_number');
+            }
+        }
+
+        $emailSubject = $this->emailEventMode ? trim($this->emailSubject) : null;
+        $emailScope = $this->emailEventMode ? $this->scope : 'all';
+        $eventCategory = $this->emailEventMode ? $this->eventFilter : null;
+        $campaign = DB::transaction(function () use ($recipients, $templateBody, $packageByTracking, $emailSubject, $emailScope, $eventCategory): PostalCampaign {
+            $campaign = PostalCampaign::create([
+                'user_id' => auth()->id(),
+                'name' => $this->campaignName,
+                'email_subject' => $emailSubject,
+                'channel' => 'email',
+                'campaign_type' => $this->campaignType,
+                'filters' => [
+                    'scope' => $emailScope,
+                    'source' => 'excel',
+                    'event' => $eventCategory,
+                    'email_event_template' => $this->emailEventMode,
+                    'imported_file' => $this->campaignFile->getClientOriginalName(),
+                    'recipient_count' => $recipients->count(),
+                ],
+                'events' => $eventCategory === null ? [] : [$eventCategory],
+                'template' => $templateBody,
+                'interval_seconds' => $this->intervalSeconds,
+                'test_mode' => false,
+                'status' => 'prepared',
+                'total' => $recipients->count(),
+                'pending' => $recipients->count(),
+            ]);
+
+            foreach ($recipients as $recipient) {
+                $trackingNumber = $recipient['tracking_number'] ?? '';
+                $package = $packageByTracking->get($trackingNumber);
+                $tokens = [
+                    '{recipient}' => $recipient['name'] ?: 'cliente',
+                    '{tracking_number}' => $trackingNumber,
+                    '{current_event}' => $eventCategory ?? '',
+                    '{campaign_name}' => $this->campaignName,
+                    '{destination_branch}' => $package?->destination_branch ?? '',
+                ];
+                $replacements = $this->emailEventMode
+                    ? array_map(static fn (string $value): string => e($value), $tokens)
+                    : $tokens;
+                $messageSubject = $this->emailEventMode
+                    ? trim(preg_replace('/[\r\n]+/', ' ', strip_tags(strtr($emailSubject ?? '', $tokens))) ?? '')
+                    : null;
+                if ($this->emailEventMode && $messageSubject === '') {
+                    $messageSubject = trim(preg_replace('/[\r\n]+/', ' ', strip_tags($this->campaignName)) ?? '') ?: 'Actualización postal';
+                }
+                $messageBody = strtr($templateBody, $replacements);
+                if ($this->emailEventMode) {
+                    $messageBody = app(EmailEventEmailRenderer::class)->render($messageSubject ?? '', $messageBody, false);
+                }
+
+                $campaign->messages()->create([
+                    'email' => $recipient['email'],
+                    'message' => $messageBody,
+                    'body_format' => $this->emailEventMode ? 'html' : 'text',
+                    'email_subject' => $messageSubject,
+                ]);
+            }
+
+            \App\Models\AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'Campaña creada',
+                'category' => 'campañas',
+                'description' => 'Se creó la campaña de correo '.$campaign->name.' desde un archivo importado.',
+                'metadata' => [
+                    'campaign_id' => $campaign->id,
+                    'recipients' => $recipients->count(),
+                    'scope' => $emailScope,
+                    'event' => $eventCategory,
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+
+            return $campaign;
+        });
+
+        $this->dispatch('campaign-created', count: $campaign->total);
+        $this->dispatch('campaign-modal-close');
     }
 
     private function messageCategoryForPackage(PostalPackage $package): string
@@ -775,6 +1298,13 @@ class PostalCampaignManager extends Component
         $sentBeforeDispatch = $campaign->sent;
         $failedBeforeDispatch = $campaign->failed;
         $campaign->update(['status' => 'sending']);
+        if ($this->channel !== 'whatsapp') {
+            session()->flash('campaignCreated', 'Campaña de '.$this->channelLabel().' preparada. El proveedor de este canal se podrá conectar posteriormente.');
+            $this->dispatch('campaign-created', count: $packages->count());
+            $this->dispatch('campaign-modal-close');
+            return;
+        }
+
         SendPostalCampaignMessages::dispatch($campaign->id);
         $campaign->refresh();
         session()->flash('campaignCreated', $campaign->status === 'sending'

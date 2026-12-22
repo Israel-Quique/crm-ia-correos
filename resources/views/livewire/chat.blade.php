@@ -329,7 +329,6 @@
                 <span>Atención:</span>
                 <button type="button" class="conversation-mode {{ $conversationMode === 'global' ? 'active' : '' }}" wire:click="setConversationMode('global')">Global</button>
                 <button type="button" class="conversation-mode {{ $conversationMode === 'manual' ? 'active' : '' }}" wire:click="setConversationMode('manual')">Manual</button>
-                <button type="button" class="conversation-mode {{ $conversationMode === 'ai' ? 'active' : '' }}" wire:click="setConversationMode('ai')">IA</button>
                 <button type="button" class="conversation-mode {{ $conversationMode === 'automatic' ? 'active' : '' }}" wire:click="setConversationMode('automatic')">Automática</button>
             </div>
         @endif

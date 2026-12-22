@@ -3,14 +3,17 @@
 namespace App\Livewire;
 
 use App\Models\PostalPackage;
-use App\Services\PostalApiSyncService;
+use App\Jobs\SyncPostalPackages;
 use App\Services\PostalEventPresenter;
+use App\Services\PostalTrackingMapPresenter;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Illuminate\Support\Str;
 
 class PostalTrackingManager extends Component
 {
@@ -29,11 +32,14 @@ class PostalTrackingManager extends Component
     public bool $syncModalOpen = false;
     public ?string $syncNotice = null;
     public ?string $syncError = null;
+    public ?string $syncRunId = null;
+    public string $syncStatus = '';
     public ?int $selectedPackageId = null;
 
     public function mount(string $scope = 'nacional'): void
     {
         $this->scope = in_array($scope, ['nacional', 'internacional'], true) ? $scope : 'nacional';
+        $this->trackingFilter = trim((string) request()->query('tracking', ''));
         $this->from = now()->startOfMonth()->format('Y-m-d');
         $this->to = now()->format('Y-m-d');
     }
@@ -325,7 +331,13 @@ class PostalTrackingManager extends Component
             ->whereKey($this->selectedPackageId)
             ->where('scope', $this->scope)
             ->where('source', $this->scope === 'nacional' ? 'siop' : 'sitra')
-            ->with(['events' => fn ($query) => $query->orderByRaw('event_at IS NULL')->orderByDesc('event_at')->orderByDesc('id')])
+            ->with(['events' => fn ($query) => $query
+                ->where(function ($query): void {
+                    $query->whereNull('event_at')->orWhere('event_at', '<=', now());
+                })
+                ->orderByRaw('event_at IS NULL')
+                ->orderByDesc('event_at')
+                ->orderByDesc('id')])
             ->first();
         if (! $package) {
             return null;
@@ -338,6 +350,10 @@ class PostalTrackingManager extends Component
             $event->setAttribute('display_name', $presenter->describeEvent($package->scope, $event));
             $event->setAttribute('display_category', $presenter->categoryForEvent($package, $event));
         });
+        $package->setAttribute(
+            'tracking_map',
+            app(PostalTrackingMapPresenter::class)->present($package),
+        );
 
         return $package;
     }
@@ -382,7 +398,7 @@ class PostalTrackingManager extends Component
         $this->resetPage();
     }
 
-    public function syncNow(PostalApiSyncService $sync): void
+    public function syncNow(): void
     {
         $this->validate([
             'scope' => ['required', 'in:nacional,internacional'],
@@ -393,21 +409,70 @@ class PostalTrackingManager extends Component
 
         $this->syncError = null;
         $this->syncNotice = null;
-        try {
-            $result = $sync->sync($this->scope, 1, $this->from, $this->to, $this->force);
-            if ($result['skipped'] ?? false) {
-                $this->syncNotice = 'Ya hay datos locales para todos los días del rango; no se consultó nuevamente. Activa “Forzar actualización” para volver a consultar.';
-            } else {
-                $source = $this->scope === 'nacional' ? 'SIOP' : 'SITRA';
-                $this->syncNotice = "{$source}: sincronización completada. Paquetes recibidos: ".($result['received'] ?? 0).'.';
-            }
-            $this->syncError = null;
-            $this->resetPage();
-        } catch (\Throwable $exception) {
-            report($exception);
-            $this->syncNotice = null;
-            $this->syncError = 'No se pudo sincronizar: '.$exception->getMessage();
+        $this->syncRunId = (string) Str::uuid();
+        $this->syncStatus = 'queued';
+        Cache::put($this->syncCacheKey(), [
+            'status' => 'queued',
+            'scope' => $this->scope,
+        ], now()->addDay());
+
+        SyncPostalPackages::dispatch(
+            $this->syncRunId,
+            $this->scope,
+            $this->from,
+            $this->to,
+            $this->force,
+        )->onQueue('default');
+
+        $this->syncNotice = 'La sincronización se agregó a la cola y continuará en segundo plano.';
+    }
+
+    public function refreshSyncStatus(): void
+    {
+        if ($this->syncRunId === null) {
+            return;
         }
+
+        $run = Cache::get($this->syncCacheKey());
+        if (! is_array($run)) {
+            $this->syncError = 'No se encontró el estado de esta sincronización. Verifica que el worker de cola esté activo.';
+            $this->syncRunId = null;
+
+            return;
+        }
+
+        $this->syncStatus = (string) ($run['status'] ?? 'queued');
+        if ($this->syncStatus === 'failed') {
+            $this->syncError = 'No se pudo completar la sincronización: '.($run['error'] ?? 'Error no especificado.');
+            $this->syncNotice = null;
+            $this->syncRunId = null;
+
+            return;
+        }
+
+        if ($this->syncStatus !== 'completed') {
+            return;
+        }
+
+        $result = $run['result'] ?? [];
+        if ($result['skipped'] ?? false) {
+            $this->syncNotice = 'Ya hay datos locales para todos los días del rango; no se consultó nuevamente. Activa “Forzar actualización” para volver a consultar.';
+        } else {
+            $source = $this->scope === 'nacional' ? 'SIOP' : 'SITRA';
+            $this->syncNotice = "{$source}: sincronización completada. Paquetes recibidos: ".($result['received'] ?? 0)
+                .'; nuevos: '.($result['created'] ?? 0)
+                .'; actualizados: '.($result['updated'] ?? 0)
+                .'; páginas: '.($result['pages'] ?? 0).'.';
+        }
+
+        $this->syncError = null;
+        $this->syncRunId = null;
+        $this->resetPage();
+    }
+
+    private function syncCacheKey(): string
+    {
+        return 'postal-sync-run:'.$this->syncRunId;
     }
 
     public function getPackageCountProperty(): int

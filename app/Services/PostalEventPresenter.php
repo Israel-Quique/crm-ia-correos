@@ -89,6 +89,7 @@ class PostalEventPresenter
             '4407' => self::CATEGORY_UNCLASSIFIED,
             '4408' => self::CATEGORY_UNCLASSIFIED,
             '4409' => self::CATEGORY_NATIONAL_COURIER,
+            '4477' => self::CATEGORY_NATIONAL_COURIER,
             '4410' => self::CATEGORY_NATIONAL_DESTINATION,
             '4468' => self::CATEGORY_UNCLASSIFIED,
             '4469' => self::CATEGORY_UNCLASSIFIED,
@@ -98,7 +99,6 @@ class PostalEventPresenter
             '4473' => self::CATEGORY_NATIONAL_CANCELLED,
             '4475' => self::CATEGORY_UNCLASSIFIED,
             '4476' => self::CATEGORY_UNCLASSIFIED,
-            '4477' => self::CATEGORY_UNCLASSIFIED,
             '4478' => self::CATEGORY_UNCLASSIFIED,
             '4479' => self::CATEGORY_UNCLASSIFIED,
             '4481' => self::CATEGORY_NATIONAL_CANCELLED,
@@ -185,6 +185,7 @@ class PostalEventPresenter
             '4400' => 'El paquete sigue en tránsito entre sucursales o centros de distribución.',
             '4401' => 'El paquete sigue en tránsito entre sucursales o centros de distribución.',
             '4409' => 'El paquete fue asignado a un cartero para intentar la entrega.',
+            '4477' => 'El paquete fue asignado a un cartero para intentar la entrega.',
             '4410' => 'El paquete llegó a la oficina o regional de destino.',
             '183' => 'El paquete llegó a la oficina o regional de destino.',
             '2103' => 'El paquete llegó a la oficina o regional de destino.',
@@ -235,6 +236,9 @@ class PostalEventPresenter
         }
 
         $status = trim((string) $package->current_event);
+        if ($package->updated_at_api?->isFuture()) {
+            return null;
+        }
         if ($status !== '' && ! $this->isEmptyStatus($status)) {
             return $this->describe($package->scope, null, $status);
         }
@@ -259,6 +263,9 @@ class PostalEventPresenter
         }
 
         $status = trim((string) $package->current_event);
+        if ($package->updated_at_api?->isFuture()) {
+            return null;
+        }
         if ($status !== '' && ! $this->isEmptyStatus($status)) {
             return $this->category($package->scope, null, $status);
         }
@@ -343,7 +350,11 @@ class PostalEventPresenter
 
             $category = self::EVENT_CATEGORIES[$scope][$code] ?? self::CATEGORY_UNCLASSIFIED;
             if ($category === self::CATEGORY_UNCLASSIFIED) {
-                return self::CATEGORY_DESCRIPTIONS[$category];
+                $description = trim((string) $description);
+
+                return $code === '172' && $description !== ''
+                    ? $description
+                    : self::CATEGORY_DESCRIPTIONS[$category];
             }
 
             if (isset(self::LABELS[$scope][$code])) {
@@ -491,6 +502,7 @@ class PostalEventPresenter
     {
         if ($package->relationLoaded('events')) {
             return $package->events
+                ->filter(fn (PostalEvent $event): bool => $event->event_at !== null && $event->event_at->lte(now()))
                 ->sort(function (PostalEvent $first, PostalEvent $second): int {
                     $firstTimestamp = $first->event_at?->getTimestamp() ?? PHP_INT_MIN;
                     $secondTimestamp = $second->event_at?->getTimestamp() ?? PHP_INT_MIN;
@@ -501,7 +513,17 @@ class PostalEventPresenter
         }
 
         if ($package->relationLoaded('latestEvent')) {
-            return $package->getRelation('latestEvent');
+            $event = $package->getRelation('latestEvent');
+            if ($event && $event->event_at !== null && $event->event_at->lte(now())) {
+                return $event;
+            }
+
+            return $package->events()
+                ->whereNotNull('event_at')
+                ->where('event_at', '<=', now())
+                ->orderByDesc('event_at')
+                ->orderByDesc('id')
+                ->first();
         }
 
         return $package->latestEvent;

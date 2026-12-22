@@ -2,11 +2,19 @@
 @php($campaigns = $this->campaigns)
 @php($campaignSummary = $this->campaignSummary)
 @php($isSending = (bool) $campaignSummary->is_sending)
-<div class="welcome"><div><h1>Campañas @if($isSending)<span class="registry-system-badge"><i></i>Envíos activos</span>@endif</h1><p>Gestión unificada de campañas nacionales e internacionales.</p></div><button type="button" class="primary-btn registry-create-trigger" x-on:click="document.getElementById('registryCreateCampaign').showModal()" wire:click="openCreateCampaign">＋ Crear campaña</button></div>
+<div class="welcome">
+    <div><h1>Campañas @if($isSending)<span class="registry-system-badge"><i></i>Envíos activos</span>@endif</h1><p>Gestión unificada de campañas nacionales e internacionales.</p></div>
+    <div class="registry-header-actions">
+        @if($channel === 'email')
+            <button type="button" class="secondary-btn registry-import-trigger" x-on:click="document.getElementById('registryImportCampaign').showModal()" wire:click="openImportCampaign">Importar Excel</button>
+        @endif
+        <button type="button" class="primary-btn registry-create-trigger" x-on:click="document.getElementById('registryCreateCampaign').showModal()" wire:click="openCreateCampaign">＋ Crear campaña</button>
+    </div>
+</div>
 @if($campaignFeedback)<div class="card" role="status">{{ $campaignFeedback }}</div>@endif
 @if($campaignError)<div class="card" role="alert">{{ $campaignError }}</div>@endif
 <section class="registry-summary" aria-label="Resumen de campañas">
-    <article class="registry-summary-card"><div class="registry-summary-label"><span>Total de registros</span><i class="summary-icon navy">▱</i></div><strong>{{ number_format($campaignSummary->campaign_count) }}</strong><small>{{ number_format($campaignSummary->total_packages) }} paquetes en campañas filtradas</small></article>
+    <article class="registry-summary-card"><div class="registry-summary-label"><span>Total de registros</span><i class="summary-icon navy">▱</i></div><strong>{{ number_format($campaignSummary->campaign_count) }}</strong><small>{{ number_format($campaignSummary->total_packages) }} {{ $channel === 'email' ? 'destinatarios' : 'paquetes' }} en campañas filtradas</small></article>
     <article class="registry-summary-card"><div class="registry-summary-label"><span>Completados</span><i class="summary-icon blue">✓</i></div><strong>{{ number_format($campaignSummary->completed_campaigns) }}</strong><small>Campañas enviadas</small></article>
     <article class="registry-summary-card"><div class="registry-summary-label"><span>En preparación</span><i class="summary-icon yellow">◷</i></div><strong>{{ number_format($campaignSummary->pending_messages) }}</strong><small>Mensajes pendientes</small></article>
     <article class="registry-summary-card"><div class="registry-summary-label"><span>Mensajes enviados</span><i class="summary-icon navy">➤</i></div><strong>{{ number_format($campaignSummary->sent_messages) }}</strong><small>En todas las campañas filtradas</small></article>
@@ -51,7 +59,7 @@
     </div>
     </section>
 <section class="registry-table-card">
-    <div class="registry-table-wrap" @if($isSending) wire:poll.500ms="processNextCampaignMessage" @endif><table class="registry-table"><thead><tr><th>Campaña</th><th>Rango de fechas</th><th>Departamentos</th><th>Paquetes</th><th>Mensajes</th><th>Progreso</th><th>Estado</th><th>Creada</th><th>Acciones</th></tr></thead><tbody>
+    <div class="registry-table-wrap" @if($isSending) wire:poll.500ms="processNextCampaignMessage" @endif><table class="registry-table"><thead><tr><th>Campaña</th><th>Rango de fechas</th><th>Departamentos</th><th>{{ $channel === 'email' ? 'Destinatarios' : 'Paquetes' }}</th><th>Mensajes</th><th>Progreso</th><th>Estado</th><th>Creada</th><th>Acciones</th></tr></thead><tbody>
 @forelse($campaigns as $campaign)
 @php($progress = $campaign->total ? min(100, round(($campaign->sent / $campaign->total) * 100)) : 0)
 @php($campaignFrom = data_get($campaign->filters, 'from'))
@@ -80,18 +88,18 @@
     <td>{{ optional($campaign->created_at)->format('d/m/Y H:i') }}</td>
     <td class="registry-actions">
         <div class="registry-action-group" x-on:click.stop x-on:keydown.stop>
-            @if($campaign->pending > 0 && in_array($campaign->status, ['prepared', 'partial'], true))
+            @if(in_array($campaign->channel, ['whatsapp', 'email'], true) && $campaign->pending > 0 && in_array($campaign->status, ['prepared', 'partial'], true))
                 <button type="button" class="primary-btn registry-send-btn" wire:click="sendCampaign({{ $campaign->id }})" wire:confirm="¿Enviar los {{ $campaign->pending }} mensajes pendientes de esta campaña?" wire:loading.attr="disabled">▶ Enviar</button>
             @endif
-            @if($campaign->status === 'sending')
+            @if(in_array($campaign->channel, ['whatsapp', 'email'], true) && $campaign->status === 'sending')
                 <button type="button" class="secondary-btn registry-pause-btn" wire:click="pauseCampaign({{ $campaign->id }})" wire:loading.attr="disabled">Ⅱ Pausar</button>
-            @elseif($campaign->status === 'paused' && $campaign->pending > 0)
+            @elseif(in_array($campaign->channel, ['whatsapp', 'email'], true) && $campaign->status === 'paused' && $campaign->pending > 0)
                 <button type="button" class="primary-btn" wire:click="resumeCampaign({{ $campaign->id }})" wire:loading.attr="disabled">▶ Reanudar</button>
             @endif
-            @if($campaign->pending > 0 && in_array($campaign->status, ['prepared', 'partial', 'sending', 'paused'], true))
+            @if(in_array($campaign->channel, ['whatsapp', 'email'], true) && $campaign->pending > 0 && in_array($campaign->status, ['prepared', 'partial', 'sending', 'paused'], true))
                 <button type="button" class="secondary-btn registry-cancel-btn" wire:click="cancelCampaign({{ $campaign->id }})" wire:confirm="¿Cancelar los envíos pendientes de esta campaña? Un mensaje que ya esté siendo enviado podría terminar; los mensajes ya enviados se conservarán." wire:loading.attr="disabled">⊗ Cancelar</button>
             @endif
-            @if($campaign->failed > 0)
+            @if(in_array($campaign->channel, ['whatsapp', 'email'], true) && $campaign->failed > 0)
                 <button type="button" class="secondary-btn" wire:click="retryFailedCampaign({{ $campaign->id }})" wire:confirm="¿Reintentar {{ $campaign->failed }} mensaje(s) fallido(s)? Los mensajes ya enviados no se repetirán." wire:loading.attr="disabled">Reintentar fallidos</button>
             @endif
         </div>
@@ -109,7 +117,7 @@
             <button type="button" class="secondary-btn" wire:click="nextPage('campaignPage')" @disabled(!$campaigns->hasMorePages()) aria-label="Página siguiente">Siguiente →</button>
         </nav>
     @endif
-    <span>{{ number_format($campaignSummary->total_packages) }} paquetes · {{ number_format($campaignSummary->pending_messages) }} pendientes</span>
+    <span>{{ number_format($campaignSummary->total_packages) }} {{ $channel === 'email' ? 'destinatarios' : 'paquetes' }} · {{ number_format($campaignSummary->pending_messages) }} pendientes</span>
 </div>
 </section>
 <dialog id="registryCreateCampaign" class="campaign-history-modal registry-create-modal" wire:ignore.self x-effect="$wire.showCreateCampaign && !$el.open && $el.showModal()" x-on:campaign-modal-close.window="$el.close()" x-on:close="$wire.set('showCreateCampaign', false)">
@@ -119,7 +127,13 @@
         <span>Cargando paquetes y filtros...</span>
     </div>
     @if($showCreateCampaign)
-    <livewire:postal-campaign-manager :scope="$scope === 'all' ? 'nacional' : $scope" :modal-mode="true" :key="'campaign-creator-'.$scope" lazy />
+    <livewire:postal-campaign-manager :scope="$scope === 'all' ? 'nacional' : $scope" :channel="$channel" :modal-mode="true" :key="'campaign-creator-'.$scope.'-'.$channel" lazy />
+    @endif
+</dialog>
+<dialog id="registryImportCampaign" class="campaign-history-modal registry-create-modal import-campaign-modal" wire:ignore.self x-effect="$wire.showImportCampaign && !$el.open && $el.showModal()" x-on:campaign-modal-close.window="$el.close()" x-on:close="$wire.set('showImportCampaign', false)">
+    <div class="modal-head"><div><h2>Importar destinatarios</h2><p>Importa, revisa y personaliza los destinatarios de tu campaña por correo.</p></div><button type="button" class="modal-close" onclick="this.closest('dialog').close()" aria-label="Cerrar">×</button></div>
+    @if($showImportCampaign)
+        <livewire:postal-campaign-manager :scope="$scope === 'all' ? 'nacional' : $scope" channel="email" :modal-mode="true" import-mode="true" :key="'campaign-import-'.$scope.'-email'" lazy />
     @endif
 </dialog>
 @if($infoCampaignId && $this->infoCampaign)
@@ -132,8 +146,8 @@
                     class="input registry-info-search"
                     type="search"
                     wire:model.live.debounce.300ms="infoSearch"
-                    placeholder="Buscar por número de paquete o celular"
-                    aria-label="Buscar por número de paquete o celular"
+                    placeholder="{{ $infoCampaign->channel === 'email' ? 'Buscar por correo electrónico o guía' : 'Buscar por número de paquete o celular' }}"
+                    aria-label="{{ $infoCampaign->channel === 'email' ? 'Buscar por correo electrónico o guía' : 'Buscar por número de paquete o celular' }}"
                 >
             </div>
             @php($infoMessageCounts = $this->infoMessageCounts)
@@ -149,17 +163,40 @@
                 </button>
             </div>
             @php($infoMessages = $this->infoMessages)
-            <div class="registry-table-wrap"><table class="registry-table"><thead><tr><th>Guía</th><th>Teléfono</th><th>Mensaje</th><th>Estado / error</th><th>Respondió</th></tr></thead><tbody>
+            <div class="registry-table-wrap"><table class="registry-table"><thead><tr><th>{{ $infoCampaign->channel === 'email' ? 'Correo electrónico' : 'Guía' }}</th>@if($infoCampaign->channel !== 'email')<th>Teléfono</th>@endif<th>Mensaje</th><th>Estado / error</th><th>{{ $infoCampaign->channel === 'email' ? 'Respuesta' : 'Respondió' }}</th></tr></thead><tbody>
                 @forelse($infoMessages as $message)
-                    <tr class="registry-message-row" wire:key="registry-message-{{ $message->id }}" wire:click="openCampaignChat({{ $message->id }})" wire:keydown.enter="openCampaignChat({{ $message->id }})" wire:keydown.space.prevent="openCampaignChat({{ $message->id }})" tabindex="0" aria-label="Abrir chat del paquete {{ $message->package?->tracking_number ?? '' }}">
-                        <td>{{ $message->package?->tracking_number ?? '—' }}</td>
-                        <td>{{ $message->phone ?: '—' }}</td>
-                        <td class="message-cell">{{ $message->message }}</td>
+                    <tr class="registry-message-row" wire:key="registry-message-{{ $message->id }}" @if($infoCampaign->channel !== 'email') wire:click="openCampaignChat({{ $message->id }})" wire:keydown.enter="openCampaignChat({{ $message->id }})" wire:keydown.space.prevent="openCampaignChat({{ $message->id }})" tabindex="0" aria-label="Abrir chat del paquete {{ $message->package?->tracking_number ?? '' }}" @endif>
+                        <td>
+                            @if($infoCampaign->channel === 'email')
+                                @if(trim((string) $message->email) !== '')
+                                    {{ trim($message->email) }}
+                                @else
+                                    <strong class="registry-email-missing">No se envió: Sin correo asignado</strong>
+                                    @if($message->package?->tracking_number)
+                                        <small class="registry-email-context">Guía: {{ $message->package->tracking_number }}</small>
+                                    @endif
+                                    @if($message->package?->recipient)
+                                        <small class="registry-email-context">Destinatario: {{ $message->package->recipient }}</small>
+                                    @endif
+                                @endif
+                            @else
+                                {{ $message->package?->tracking_number ?? '—' }}
+                            @endif
+                        </td>
+                        @if($infoCampaign->channel !== 'email')<td>{{ $message->phone ?: '—' }}</td>@endif
+                        <td class="message-cell">
+                            @if($infoCampaign->channel === 'email')
+                                <strong>{{ $message->email_subject ?: $infoCampaign->email_subject ?: $infoCampaign->name }}</strong>
+                                <small>{{ $this->campaignMessagePreview($message) }}</small>
+                            @else
+                                {{ $message->message }}
+                            @endif
+                        </td>
                         <td>{{ $this->messageStatusLabel($message->status) }}@if($message->error_message)<small class="registry-message-error">{{ $message->error_message }}</small>@endif</td>
-                        <td class="reply-check"><span class="{{ $message->has_reply ? 'registry-replied' : 'registry-no-reply' }}">{{ $message->has_reply ? 'Sí · Respondió' : 'No' }}</span></td>
+                        <td class="reply-check"><span class="{{ $message->has_reply ? 'registry-replied' : 'registry-no-reply' }}">{{ $infoCampaign->channel === 'email' ? 'No disponible' : ($message->has_reply ? 'Sí · Respondió' : 'No') }}</span></td>
                     </tr>
                 @empty
-                    <tr><td colspan="5">No hay mensajes que coincidan con la búsqueda y el estado seleccionados.</td></tr>
+                    <tr><td colspan="{{ $infoCampaign->channel === 'email' ? 4 : 5 }}">No hay mensajes que coincidan con la búsqueda y el estado seleccionados.</td></tr>
                 @endforelse
             </tbody></table></div>
             <div class="registry-message-pagination" aria-label="Paginación de mensajes">
@@ -175,6 +212,8 @@
 @endif
 <style>
     .registry-state-counts,.registry-message-error{display:block;margin-top:4px;color:#dc2626;font-size:.78rem}
+    .registry-email-missing{display:block;color:#fecaca}
+    .registry-email-context{display:block;margin-top:3px;color:#cbd5e1;font-size:.75rem}
     .registry-campaign-row{cursor:pointer}
     .registry-campaign-row:hover{background:rgba(96,165,250,.08)}
     .registry-campaign-row:focus-visible{outline:2px solid #3b82f6;outline-offset:-2px}
@@ -199,11 +238,13 @@
     @media(prefers-reduced-motion:reduce){.registry-message-row{animation:none}}
     .registry-actions .primary-btn,.registry-actions .secondary-btn{margin:0;padding:8px 11px;font-size:11px;white-space:nowrap}
     .registry-actions .registry-cancel-btn{color:#b45309;border-color:#f59e0b}
-    .registry-create-trigger{margin-left:auto}
+    .registry-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-left:auto}
+    .registry-header-actions .primary-btn,.registry-header-actions .secondary-btn{margin:0;white-space:nowrap}
     .registry-creator-loading{min-height:180px;display:flex;align-items:center;justify-content:center;gap:12px;padding:24px;color:#526b87}
     .registry-creator-spinner{width:20px;height:20px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:registry-creator-spin .8s linear infinite}
     @keyframes registry-creator-spin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.registry-creator-spinner{animation:none}}
+    @media(max-width:700px){.registry-header-actions{width:100%;margin-left:0}.registry-header-actions>*{flex:1}}
     .registry-create-modal{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);margin:0;width:min(760px,94vw);max-height:calc(100vh - 32px);overflow:auto}
     .registry-create-modal{background:#fff;color:#17365d;border-color:#d5e0eb;color-scheme:light}
     .registry-create-modal .modal-head{position:sticky;top:0;z-index:3;background:#f8fafc;border-bottom-color:#e1e8f0}

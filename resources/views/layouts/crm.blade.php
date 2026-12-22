@@ -11,6 +11,24 @@
         .app-shell .topbar{gap:16px}
         .app-shell .topbar-tools{display:flex;align-items:center;gap:14px;margin-left:auto;flex:none}
         .app-shell .topbar-tools>.profile{flex:none}
+        .global-search-container{position:relative;width:min(280px,38vw);flex:none}
+        .global-search-control{position:relative;display:block}
+        .app-shell .topbar .global-search-input{width:100%!important;padding-left:34px!important}
+        .global-search-control>span{position:absolute;z-index:1;top:50%;left:13px;transform:translateY(-50%);color:inherit;pointer-events:none}
+        .global-search-results{position:absolute;top:calc(100% + 10px);left:0;z-index:1200;width:min(440px,80vw);max-height:min(70vh,560px);overflow-y:auto;border:1px solid #455767;border-radius:12px;background:#243744;color:#f1f5f9;box-shadow:0 16px 38px #0005}
+        .global-search-results-heading{position:sticky;top:0;padding:9px 13px;background:#1a2a35;color:#e5b64a;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+        .global-search-result{display:flex;align-items:center;gap:10px;padding:10px 13px;color:inherit;text-decoration:none}
+        .global-search-result:hover,.global-search-result:focus-visible{background:#304654;outline:0}
+        .global-search-result-icon{display:grid;width:30px;height:30px;flex:none;place-items:center;border:1px solid #455767;border-radius:8px;color:#e5b64a}
+        .global-search-result-copy{display:grid;min-width:0;gap:3px}
+        .global-search-result-copy strong,.global-search-result-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .global-search-result-copy strong{font-size:12px}
+        .global-search-result-copy small,.global-search-empty{color:#bac6d0;font-size:11px}
+        .global-search-empty{margin:0;padding:10px 13px}
+        /* La navegación de campañas se muestra únicamente por canal. */
+        .sidebar-nav > span.nav-icon, .sidebar-nav > em { display:none }
+        .sidebar-nav .nav-item-disabled{opacity:.55;cursor:default;pointer-events:none}
+        .sidebar-nav .nav-item-disabled small{display:block;font-size:9px;color:#9aa9b9;line-height:1.1}
         @media(max-width:700px){.app-shell .topbar-tools{gap:8px}}
     </style>
 </head>
@@ -43,30 +61,34 @@
             <a class="nav-item {{ request()->routeIs('dashboard')?'active':'' }}" href="{{ route('dashboard') }}" aria-label="Panel principal">
                 <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-home"></use></svg></span><em>Panel principal</em>
             </a>
-            <a class="nav-item {{ request()->routeIs('postal-campaigns*')?'active':'' }}" href="{{ route('postal-campaigns') }}">
-                <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em>
-            </a>
+            <details class="nav-group" data-compact="WA" {{ request()->routeIs('postal-campaigns.whatsapp','chat','automatic-responses','automation','meta-message-templates','whatsapp.test-numbers')?'open':'' }}>
+                <summary class="nav-label">WHATSAPP</summary>
+                <a class="nav-item {{ request()->routeIs('postal-campaigns.whatsapp')?'active':'' }}" href="{{ route('postal-campaigns.whatsapp') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em></a>
+                <a class="nav-item {{ request()->routeIs('chat')?'active':'' }}" href="{{ route('chat') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chat"></use></svg></span><em>Conversaciones</em></a>
+                <a class="nav-item {{ request()->routeIs('automatic-responses')?'active':'' }}" href="{{ route('automatic-responses') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-bolt"></use></svg></span><em>Respuestas automáticas</em></a>
+                <a class="nav-item {{ request()->routeIs('automation')?'active':'' }}" href="{{ route('automation') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-flow"></use></svg></span><em>Árbol de decisión</em></a>
+                <a class="nav-item {{ request()->routeIs('meta-message-templates')?'active':'' }}" href="{{ route('meta-message-templates') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Plantillas Meta</em></a>
+                <a class="nav-item {{ request()->routeIs('whatsapp.test-numbers')?'active':'' }}" href="{{ route('whatsapp.test-numbers') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-phone"></use></svg></span><em>Números de prueba</em></a>
+            </details>
+            <details class="nav-group" data-compact="SM" {{ request()->routeIs('postal-campaigns.sms')?'open':'' }}>
+                <summary class="nav-label">SMS</summary>
+                <a class="nav-item {{ request()->routeIs('postal-campaigns.sms')?'active':'' }}" href="{{ route('postal-campaigns.sms') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em></a>
+            </details>
+            <details class="nav-group" data-compact="CE" {{ request()->routeIs('postal-campaigns.email','email.test','email.inbox','email.event-templates')?'open':'' }}>
+                <a class="nav-item {{ request()->routeIs('email.inbox')?'active':'' }}" href="{{ route('email.inbox') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chat"></use></svg></span><em>Bandeja de correo</em></a>
+                <a class="nav-item {{ request()->routeIs('email.test')?'active':'' }}" href="{{ route('email.test') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-check"></use></svg></span><em>Redactar mensaje</em></a>
+                <summary class="nav-label">CORREO ELECTRÓNICO</summary>
+                <a class="nav-item {{ request()->routeIs('postal-campaigns.email')?'active':'' }}" href="{{ route('postal-campaigns.email') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em></a>
+                <a class="nav-item {{ request()->routeIs('email.event-templates')?'active':'' }}" href="{{ route('email.event-templates') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Correos personalizados</em></a>
+            </details>
             <details class="nav-group" data-compact="OP" {{ request()->routeIs('tariffs','tracking.*')?'open':'' }}>
                 <summary class="nav-label">OPERACIONES POSTALES</summary>
                 <a class="nav-item {{ request()->routeIs('tariffs')?'active':'' }}" href="{{ route('tariffs') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chart"></use></svg></span><em>Delivery Express · Tarifas</em></a>
                 <a class="nav-item {{ request()->routeIs('tracking.*')?'active':'' }}" href="{{ route('tracking.national') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-route"></use></svg></span><em>Rastreo postal</em></a>
             </details>
-            <details class="nav-group" data-compact="AU" {{ request()->routeIs('automatic-responses','automation')?'open':'' }}>
-                <summary class="nav-label">AUTOMATIZACIÓN</summary>
-                <a class="nav-item {{ request()->routeIs('automatic-responses')?'active':'' }}" href="{{ route('automatic-responses') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-bolt"></use></svg></span><em>Respuestas automáticas</em></a>
-                <a class="nav-item {{ request()->routeIs('automation')?'active':'' }}" href="{{ route('automation') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-flow"></use></svg></span><em>Árbol de decisión</em></a>
-            </details>
-            <details class="nav-group" data-compact="CL" {{ request()->routeIs('chat')?'open':'' }}>
-                <summary class="nav-label">CLIENTES</summary>
-                <a class="nav-item {{ request()->routeIs('chat')?'active':'' }}" href="{{ route('chat') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-chat"></use></svg></span><em>Chat</em></a>
-            </details>
-            <a class="nav-item {{ request()->routeIs('meta-message-templates')?'active':'' }}" href="{{ route('meta-message-templates') }}" aria-label="Plantillas Meta">
-                <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Plantillas Meta</em>
-            </a>
-            <details class="nav-group" data-compact="AD" {{ request()->routeIs('users.*','roles.*','whatsapp.test-numbers')?'open':'' }}>
+            <details class="nav-group" data-compact="AD" {{ request()->routeIs('users.*','roles.*')?'open':'' }}>
                 <summary class="nav-label">ADMINISTRACIÓN</summary>
                 <a class="nav-item {{ request()->routeIs('users.index')?'active':'' }}" href="{{ route('users.index') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-users"></use></svg></span><em>Usuarios</em></a>
-                <a class="nav-item {{ request()->routeIs('whatsapp.test-numbers')?'active':'' }}" href="{{ route('whatsapp.test-numbers') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-phone"></use></svg></span><em>Números de prueba</em></a>
                 <a class="nav-item {{ request()->routeIs('roles.index')?'active':'' }}" href="{{ route('roles.index') }}"><span class="nav-icon" aria-hidden="true"><svg><use href="#nav-shield"></use></svg></span><em>Roles</em></a>
             </details>
             <details class="nav-group" data-compact="SI" {{ request()->routeIs('settings','tests','audit-log')?'open':'' }}>
@@ -87,7 +109,7 @@
     </aside>
     <section class="main">
         <header class="topbar">
-            <div class="search">⌕ &nbsp; Buscar rastreo, paquetes, envíos...</div>
+            <livewire:global-search />
             <div class="topbar-tools">
                 <livewire:whatsapp-notifications />
                 @php($topUser=auth()->user())

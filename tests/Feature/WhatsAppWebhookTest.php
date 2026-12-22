@@ -10,11 +10,9 @@ use App\Models\PostalPackage;
 use App\Models\WhatsAppMessage;
 use App\Livewire\Chat;
 use App\Jobs\ProcessWhatsAppInboundMedia;
-use App\Services\LanguageService;
 use App\Services\WhatsAppCloudApiService;
 use App\Services\WhatsAppAutoReplyService;
 use Carbon\Carbon;
-use App\Services\OllamaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -22,7 +20,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
-use Mockery;
 use Tests\TestCase;
 
 class WhatsAppWebhookTest extends TestCase
@@ -48,11 +45,16 @@ class WhatsAppWebhookTest extends TestCase
     public function test_it_saves_and_replies_to_a_test_whatsapp_message_once(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', true);
-
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')->once()->with('Necesito ayuda', [], 'general')->andReturn('¡Hola! ¿En qué te ayudo?');
-        $this->app->instance(OllamaService::class, $ollama);
+        $this->setPreference('automatic_responses_enabled', true);
+        AutomaticResponse::create([
+            'scope' => 'general',
+            'type' => 'event',
+            'key' => 'ayuda',
+            'name' => 'Ayuda',
+            'template' => '¡Hola! ¿En qué te ayudo?',
+            'trigger_phrases' => ['necesito ayuda'],
+            'active' => true,
+        ]);
 
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.1']]], 200),
@@ -82,10 +84,10 @@ class WhatsAppWebhookTest extends TestCase
             && $request['text']['body'] === '¡Hola! ¿En qué te ayudo?');
     }
 
-    public function test_agent_replies_to_any_registered_test_number(): void
+    public function test_automatic_rules_reply_to_any_registered_test_number(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', true);
+        $this->setPreference('automatic_responses_enabled', true);
         $sender = '15557654321';
         DB::table('app_settings')->insert([
             'key' => 'whatsapp_test_numbers',
@@ -94,9 +96,15 @@ class WhatsAppWebhookTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')->once()->with('Necesito ayuda', [], 'general')->andReturn('Respuesta de prueba.');
-        $this->app->instance(OllamaService::class, $ollama);
+        AutomaticResponse::create([
+            'scope' => 'general',
+            'type' => 'event',
+            'key' => 'ayuda',
+            'name' => 'Ayuda',
+            'template' => 'Respuesta de prueba.',
+            'trigger_phrases' => ['necesito ayuda'],
+            'active' => true,
+        ]);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.registered']]], 200),
         ]);
@@ -191,16 +199,10 @@ class WhatsAppWebhookTest extends TestCase
     public function test_it_does_not_reply_when_disabled_or_to_a_non_test_number(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
-
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
+        $this->setPreference('automatic_responses_enabled', false);
         Http::fake();
 
         $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.disabled', 'Hola'))->assertOk();
-
-        $this->setPreference('ai_enabled', true);
         $this->postWebhook($this->incomingPayload('15557654321', 'wamid.in.other', 'Hola'))->assertOk();
 
         $this->assertDatabaseHas('whatsapp_messages', [
@@ -211,7 +213,12 @@ class WhatsAppWebhookTest extends TestCase
             'provider_message_id' => 'wamid.in.other',
             'direction' => 'inbound',
         ]);
+        $this->processAutoReply('wamid.in.disabled');
         $this->processAutoReply('wamid.in.other');
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'provider_message_id' => 'wamid.in.disabled',
+            'auto_reply_status' => 'ignored',
+        ]);
         $this->assertDatabaseHas('whatsapp_messages', [
             'provider_message_id' => 'wamid.in.other',
             'auto_reply_status' => 'ignored',
@@ -223,7 +230,6 @@ class WhatsAppWebhookTest extends TestCase
     public function test_stale_queued_reply_is_ignored_after_the_whatsapp_window_expires(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', true);
         $incoming = WhatsAppMessage::create([
             'provider_message_id' => 'wamid.in.expired',
             'phone' => self::TEST_PHONE,
@@ -234,9 +240,6 @@ class WhatsAppWebhookTest extends TestCase
             'received_at' => now()->subHours(25),
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake();
 
         app(WhatsAppAutoReplyService::class)->replyTo($incoming);
@@ -248,14 +251,19 @@ class WhatsAppWebhookTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_agent_replies_to_the_sender_when_test_mode_is_disabled(): void
+    public function test_automatic_rules_reply_to_the_sender_when_test_mode_is_disabled(): void
     {
         $this->setPreference('test_mode', false);
-        $this->setPreference('ai_enabled', true);
-
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')->once()->with('Necesito ayuda', [], 'general')->andReturn('Respuesta del agente.');
-        $this->app->instance(OllamaService::class, $ollama);
+        $this->setPreference('automatic_responses_enabled', true);
+        AutomaticResponse::create([
+            'scope' => 'general',
+            'type' => 'event',
+            'key' => 'ayuda',
+            'name' => 'Ayuda',
+            'template' => 'Respuesta automática configurada.',
+            'trigger_phrases' => ['necesito ayuda'],
+            'active' => true,
+        ]);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.live']]], 200),
         ]);
@@ -270,14 +278,14 @@ class WhatsAppWebhookTest extends TestCase
             'provider_message_id' => 'wamid.out.live',
             'phone' => $sender,
             'direction' => 'outbound',
-            'message' => 'Respuesta del agente.',
+            'message' => 'Respuesta automática configurada.',
         ]);
         $this->assertDatabaseHas('whatsapp_messages', [
             'provider_message_id' => 'wamid.in.live',
             'auto_reply_status' => 'sent',
         ]);
         Http::assertSent(fn ($request) => $request['to'] === $sender
-            && $request['text']['body'] === 'Respuesta del agente.');
+            && $request['text']['body'] === 'Respuesta automática configurada.');
     }
 
     public function test_manual_chat_message_to_registered_test_number_is_sent_to_its_original_number(): void
@@ -351,17 +359,24 @@ class WhatsAppWebhookTest extends TestCase
         ]);
     }
 
-    public function test_failed_agent_reply_is_recorded_without_failing_the_meta_webhook(): void
+    public function test_failed_whatsapp_send_is_recorded_without_failing_the_meta_webhook(): void
     {
         $this->setPreference('test_mode', false);
-        $this->setPreference('ai_enabled', true);
+        $this->setPreference('automatic_responses_enabled', true);
+        AutomaticResponse::create([
+            'scope' => 'general',
+            'type' => 'event',
+            'key' => 'ayuda',
+            'name' => 'Ayuda',
+            'template' => 'Respuesta automática configurada.',
+            'trigger_phrases' => ['necesito ayuda'],
+            'active' => true,
+        ]);
+        Http::fake([
+            'graph.facebook.com/*' => Http::response(['error' => ['message' => 'Proveedor no disponible.']], 500),
+        ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')->once()->andThrow(new \RuntimeException('Ollama no disponible.'));
-        $this->app->instance(OllamaService::class, $ollama);
-        Http::fake();
-
-        $this->postWebhook($this->incomingPayload('15557654321', 'wamid.in.agent-failed', 'Necesito ayuda'))
+        $this        ->postWebhook($this->incomingPayload('15557654321', 'wamid.in.agent-failed', 'Necesito ayuda'))
             ->assertOk()
             ->assertJson(['received' => true]);
         $this->processAutoReply('wamid.in.agent-failed');
@@ -370,13 +385,12 @@ class WhatsAppWebhookTest extends TestCase
             'provider_message_id' => 'wamid.in.agent-failed',
             'auto_reply_status' => 'failed',
         ]);
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
     }
 
     public function test_it_uses_a_matching_configured_automatic_response(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
         AutomaticResponse::create([
             'scope' => 'general',
@@ -388,9 +402,6 @@ class WhatsAppWebhookTest extends TestCase
             'active' => true,
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.canned']]], 200),
         ]);
@@ -406,10 +417,9 @@ class WhatsAppWebhookTest extends TestCase
         Http::assertSent(fn ($request) => $request['to'] === self::TEST_PHONE);
     }
 
-    public function test_greeting_trigger_uses_its_template_before_ai(): void
+    public function test_greeting_trigger_uses_its_configured_template(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', true);
         $this->setPreference('automatic_responses_enabled', true);
         AutomaticResponse::create([
             'scope' => 'general',
@@ -421,9 +431,6 @@ class WhatsAppWebhookTest extends TestCase
             'active' => true,
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.greeting-trigger']]], 200),
         ]);
@@ -439,24 +446,20 @@ class WhatsAppWebhookTest extends TestCase
         ]);
     }
 
-    public function test_configured_automatic_response_works_when_ai_is_disabled(): void
+    public function test_configured_automatic_response_uses_its_rule_template(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
         AutomaticResponse::create([
             'scope' => 'general',
             'type' => 'event',
             'key' => 'saludo',
             'name' => 'Saludo',
-            'template' => 'Respuesta automática sin IA.',
+            'template' => 'Respuesta automática por reglas.',
             'trigger_phrases' => ['hola'],
             'active' => true,
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.auto-only']]], 200),
         ]);
@@ -466,7 +469,7 @@ class WhatsAppWebhookTest extends TestCase
 
         $this->assertDatabaseHas('whatsapp_messages', [
             'provider_message_id' => 'wamid.out.auto-only',
-            'message' => 'Respuesta automática sin IA.',
+            'message' => 'Respuesta automática por reglas.',
         ]);
         $this->assertDatabaseHas('whatsapp_messages', [
             'provider_message_id' => 'wamid.in.auto-only',
@@ -477,12 +480,8 @@ class WhatsAppWebhookTest extends TestCase
     public function test_automatic_quote_response_starts_the_decision_tree(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.quote-flow']]], 200),
         ]);
@@ -505,25 +504,12 @@ class WhatsAppWebhookTest extends TestCase
         ]);
     }
 
-    public function test_decision_tree_translates_incoming_and_outgoing_messages(): void
+    public function test_non_spanish_message_is_left_for_manual_review_without_translation(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('translateToSpanish')
-            ->twice()
-            ->with('I want to quote Delivery Express')
-            ->andReturn('Quiero cotizar Delivery Express');
-        $ollama->shouldReceive('translate')
-            ->once()
-            ->andReturn('Where should the package be sent from Bolivia?');
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
-        Http::fake([
-            'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.translated-flow']]], 200),
-        ]);
+        Http::fake();
 
         $this->postWebhook($this->incomingPayload(
             self::TEST_PHONE,
@@ -533,26 +519,21 @@ class WhatsAppWebhookTest extends TestCase
         $this->processAutoReply('wamid.in.translated-flow');
 
         $this->assertDatabaseHas('whatsapp_messages', [
-            'provider_message_id' => 'wamid.out.translated-flow',
-            'message' => 'Where should the package be sent from Bolivia?',
-            'source' => 'automatic_decision_tree',
+            'provider_message_id' => 'wamid.in.translated-flow',
+            'auto_reply_status' => 'ignored',
         ]);
-        $this->assertDatabaseHas('whatsapp_decision_tree_sessions', [
+        $this->assertDatabaseMissing('whatsapp_messages', [
             'phone' => self::TEST_PHONE,
-            'flow_key' => 'quote',
-            'step' => 'quote_origin',
+            'direction' => 'outbound',
         ]);
+        Http::assertNothingSent();
     }
 
     public function test_natural_send_request_trigger_starts_the_quote_tree(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.natural-quote']]], 200),
         ]);
@@ -575,15 +556,11 @@ class WhatsAppWebhookTest extends TestCase
         $this->assertArrayHasKey('pending_national_route', $session->context);
     }
 
-    public function test_decision_tree_precedes_ai_for_quotes_when_both_are_enabled(): void
+    public function test_decision_tree_handles_quotes_without_a_model_fallback(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', true);
         $this->setPreference('automatic_responses_enabled', true);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.quote-ai-priority']]], 200),
         ]);
@@ -601,70 +578,56 @@ class WhatsAppWebhookTest extends TestCase
         );
     }
 
-    public function test_automatic_quote_flow_keeps_context_when_the_customer_answers(): void
+    public function test_automatic_quote_flow_keeps_context_between_customer_messages(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
-        WhatsAppMessage::create([
-            'provider_message_id' => 'wamid.in.quote-context',
-            'phone' => self::TEST_PHONE,
-            'direction' => 'inbound',
-            'message_type' => 'text',
-            'message' => 'Quiero cotizar Delivery Express de La Paz a Santa Cruz.',
-            'status' => 'received',
-            'auto_reply_status' => 'sent',
-            'received_at' => now()->subMinutes(2),
-        ]);
-        WhatsAppMessage::create([
-            'provider_message_id' => 'wamid.out.quote-context',
-            'phone' => self::TEST_PHONE,
-            'direction' => 'outbound',
-            'message_type' => 'text',
-            'message' => '¿Qué modalidad prefieres y cuánto pesa el paquete?',
-            'status' => 'sent',
-            'source' => 'automatic_workflow',
-            'received_at' => now()->subMinute(),
-        ]);
-
-        $this->assertSame('es', app(LanguageService::class)->detect('Puerta a puerta, pesa 2 kg.'));
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')
-            ->once()
-            ->withArgs(fn ($message, $history, $mode) => $message === 'Puerta a puerta, pesa 2 kg.'
-                && $mode === 'general'
-                && count($history) === 2
-                && $history[0]['text'] === 'Quiero cotizar Delivery Express de La Paz a Santa Cruz.'
-                && $history[1]['source'] === 'automatic_workflow')
-            ->andReturn('La tarifa oficial verificada es Bs. 15.00.');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
-            'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.quote-followup']]], 200),
+            'graph.facebook.com/*' => Http::sequence()
+                ->push(['messages' => [['id' => 'wamid.out.quote-context.first']]], 200)
+                ->push(['messages' => [['id' => 'wamid.out.quote-context.second']]], 200),
         ]);
 
-        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.quote-followup', 'Puerta a puerta, pesa 2 kg.'))->assertOk();
-        $this->processAutoReply('wamid.in.quote-followup');
+        $this->postWebhook($this->incomingPayload(
+            self::TEST_PHONE,
+            'wamid.in.quote-context.first',
+            'Quiero cotizar EMS nacional',
+        ))->assertOk();
+        $this->processAutoReply('wamid.in.quote-context.first');
+        $this->assertDatabaseHas('whatsapp_decision_tree_sessions', [
+            'phone' => self::TEST_PHONE,
+            'flow_key' => 'quote',
+            'step' => 'quote_origin',
+        ]);
+
+        $this->postWebhook($this->incomingPayload(
+            self::TEST_PHONE,
+            'wamid.in.quote-context.second',
+            'La Paz',
+        ))->assertOk();
+        $this->processAutoReply('wamid.in.quote-context.second');
 
         $this->assertDatabaseHas('whatsapp_messages', [
-            'provider_message_id' => 'wamid.in.quote-followup',
+            'provider_message_id' => 'wamid.in.quote-context.second',
             'auto_reply_status' => 'sent',
         ]);
+        $this->assertDatabaseHas('whatsapp_decision_tree_sessions', [
+            'phone' => self::TEST_PHONE,
+            'flow_key' => 'quote',
+            'step' => 'quote_destination',
+        ]);
         $this->assertDatabaseHas('whatsapp_messages', [
-            'provider_message_id' => 'wamid.out.quote-followup',
-            'message' => 'La tarifa oficial verificada es Bs. 15.00.',
-            'source' => 'automatic_workflow',
+            'provider_message_id' => 'wamid.out.quote-context.second',
+            'source' => 'automatic_decision_tree',
+            'message' => '¿A qué ciudad o país se enviará?',
         ]);
     }
 
     public function test_automatic_tracking_response_starts_the_decision_tree(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', false);
         $this->setPreference('automatic_responses_enabled', true);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldNotReceive('chat');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.tracking-flow']]], 200),
         ]);
@@ -687,10 +650,9 @@ class WhatsAppWebhookTest extends TestCase
         ]);
     }
 
-    public function test_ai_replies_when_configured_automatic_responses_are_disabled(): void
+    public function test_unmatched_message_is_ignored_when_automatic_responses_are_disabled(): void
     {
         $this->setPreference('test_mode', true);
-        $this->setPreference('ai_enabled', true);
         $this->setPreference('automatic_responses_enabled', false);
         AutomaticResponse::create([
             'scope' => 'general',
@@ -702,23 +664,16 @@ class WhatsAppWebhookTest extends TestCase
             'active' => true,
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')->once()->with('Hola', [], 'general')->andReturn('Respuesta generada por IA.');
-        $this->app->instance(OllamaService::class, $ollama);
-        Http::fake([
-            'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.out.ai-only']]], 200),
-        ]);
+        Http::fake();
 
-        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.ai-only', 'Hola'))->assertOk();
-        $this->processAutoReply('wamid.in.ai-only');
+        $this->postWebhook($this->incomingPayload(self::TEST_PHONE, 'wamid.in.disabled-auto', 'Hola'))->assertOk();
+        $this->processAutoReply('wamid.in.disabled-auto');
 
         $this->assertDatabaseHas('whatsapp_messages', [
-            'provider_message_id' => 'wamid.out.ai-only',
-            'message' => 'Respuesta generada por IA.',
+            'provider_message_id' => 'wamid.in.disabled-auto',
+            'auto_reply_status' => 'ignored',
         ]);
-        $this->assertDatabaseMissing('whatsapp_messages', [
-            'message' => 'Esta regla está desactivada.',
-        ]);
+        Http::assertNothingSent();
     }
 
     public function test_meta_webhook_verification_accepts_meta_query_parameters(): void
@@ -780,38 +735,29 @@ class WhatsAppWebhookTest extends TestCase
         ]);
     }
 
-    public function test_user_can_persist_agent_and_test_mode_preferences(): void
+    public function test_user_can_persist_automatic_response_and_test_mode_preferences(): void
     {
         $this->actingAs(User::factory()->create());
 
         $this->postJson(route('settings.preferences'), [
             'test_mode' => false,
-            'ai_enabled' => false,
             'automatic_responses_enabled' => true,
             'confirm_actions' => true,
         ])->assertOk()->assertJson(['saved' => true]);
 
         $this->assertDatabaseHas('app_settings', ['key' => 'test_mode', 'value' => '0']);
-        $this->assertDatabaseHas('app_settings', ['key' => 'ai_enabled', 'value' => '0']);
         $this->assertDatabaseHas('app_settings', ['key' => 'automatic_responses_enabled', 'value' => '1']);
         $this->assertDatabaseHas('app_settings', ['key' => 'confirm_actions', 'value' => '1']);
     }
 
-    public function test_automatic_responses_page_includes_shared_system_preferences(): void
+    public function test_automatic_responses_page_does_not_render_system_preferences(): void
     {
         $this->actingAs(User::factory()->create());
         $this->setPreference('test_mode', false);
 
         $this->get(route('automatic-responses'))
             ->assertOk()
-            ->assertSee('Preferencias del sistema')
-            ->assertSee('Modo prueba')
-            ->assertSee('Asistente IA')
-            ->assertSee('Respuestas automáticas')
-            ->assertSee('Confirmar acciones sensibles')
-            ->assertSee('Guardar configuración')
-            ->assertSee('id="testMode" type="checkbox"', false)
-            ->assertSee('id="automaticResponsesMode" type="checkbox"', false);
+            ->assertDontSee('Preferencias del sistema');
     }
 
     public function test_system_preferences_are_shared_with_the_settings_page(): void
@@ -822,7 +768,7 @@ class WhatsAppWebhookTest extends TestCase
             ->assertOk()
             ->assertSee('Preferencias del sistema')
             ->assertSee('Modo prueba')
-            ->assertSee('Asistente IA')
+            ->assertDontSee('Asistente IA')
             ->assertSee('Respuestas automáticas')
             ->assertSee('Guardar configuración');
     }
@@ -953,8 +899,7 @@ class WhatsAppWebhookTest extends TestCase
     public function test_agent_combines_messages_received_within_the_one_minute_wait(): void
     {
         $this->setPreference('test_mode', false);
-        $this->setPreference('ai_enabled', true);
-        $this->setPreference('automatic_responses_enabled', false);
+        $this->setPreference('automatic_responses_enabled', true);
         $firstAt = now()->subMinute();
 
         $first = WhatsAppMessage::create([
@@ -971,17 +916,11 @@ class WhatsAppWebhookTest extends TestCase
             'phone' => '15557654321',
             'direction' => 'inbound',
             'message_type' => 'text',
-            'message' => 'Quiero saber dónde está mi paquete',
+            'message' => 'Quiero rastrear mi paquete',
             'status' => 'received',
             'received_at' => $firstAt->copy()->addSeconds(30),
         ]);
 
-        $ollama = Mockery::mock(OllamaService::class);
-        $ollama->shouldReceive('chat')
-            ->once()
-            ->with("Hola\nQuiero saber dónde está mi paquete", [], 'general')
-            ->andReturn('Tu paquete está en camino.');
-        $this->app->instance(OllamaService::class, $ollama);
         Http::fake([
             'graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.batch.reply']]], 200),
         ]);
@@ -996,6 +935,10 @@ class WhatsAppWebhookTest extends TestCase
             'provider_message_id' => 'wamid.batch.second',
             'auto_reply_status' => 'sent',
         ]);
+        $this->assertStringContainsString(
+            'Para consultar tu paquete',
+            WhatsAppMessage::where('provider_message_id', 'wamid.batch.reply')->value('message'),
+        );
         Http::assertSentCount(1);
     }
 

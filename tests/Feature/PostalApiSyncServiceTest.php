@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\PostalPackage;
 use App\Services\PostalApiSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -59,6 +60,28 @@ class PostalApiSyncServiceTest extends TestCase
 
         $this->assertFalse($result['skipped'] ?? false);
         Http::assertSentCount(1);
+    }
+
+    public function test_sync_stores_the_recipient_email_from_the_postal_api(): void
+    {
+        Http::fake(['*' => Http::response([
+            'data' => [[
+                'id' => 10,
+                'tipo' => 'contrato',
+                'codigo' => 'C0007A15474BO',
+                'correo_electronico' => 'juzgado@example.com',
+                'destinatario' => ['nombre' => 'Destinatario de prueba'],
+            ]],
+        ])]);
+
+        app(PostalApiSyncService::class)->sync('nacional', 1);
+
+        $this->assertDatabaseHas('postal_packages', [
+            'source' => 'siop',
+            'external_id' => '10',
+            'tracking_number' => 'C0007A15474BO',
+            'email' => 'juzgado@example.com',
+        ]);
     }
 
     public function test_sync_stops_when_api_reports_the_last_page(): void
@@ -136,5 +159,56 @@ class PostalApiSyncServiceTest extends TestCase
         }
 
         Http::assertSentCount(2);
+    }
+
+    public function test_sync_ignores_future_events_and_deduplicates_repeated_api_rows(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-18 15:00:00'));
+
+        $package = PostalPackage::create([
+            'source' => 'siop',
+            'scope' => 'nacional',
+            'external_id' => 'future-events-package',
+            'tracking_number' => 'EN000005290SRE',
+            'current_event' => 'Estado anterior',
+            'updated_at_api' => '2026-12-10 10:00:00',
+        ]);
+        Http::fake(['*' => Http::response([
+            'data' => [[
+                'id' => 'future-events-package',
+                'codigo' => 'EN000005290SRE',
+                'eventos' => [
+                    [
+                        'id' => 1001,
+                        'evento_id' => 295,
+                        'fecha' => '2026-12-17T17:00:00-04:00',
+                        'nombre' => 'Paquete recibido del cliente.',
+                    ],
+                    [
+                        'id' => 1001,
+                        'evento_id' => 295,
+                        'fecha' => '2026-12-17T17:00:00-04:00',
+                        'nombre' => 'Paquete recibido del cliente.',
+                    ],
+                    [
+                        'id' => 1002,
+                        'evento_id' => 316,
+                        'fecha' => '2027-09-15T10:00:00-04:00',
+                        'nombre' => 'Paquete entregado exitosamente.',
+                    ],
+                ],
+            ]],
+        ])]);
+
+        app(PostalApiSyncService::class)->sync('nacional', 12);
+
+        $package->refresh();
+        $this->assertSame('Paquete recibido del cliente.', $package->current_event);
+        $this->assertSame('2026-12-17', $package->updated_at_api->toDateString());
+        $this->assertSame(1, $package->events()->where('source_event', '295')->count());
+        $this->assertDatabaseMissing('postal_events', [
+            'postal_package_id' => $package->id,
+            'source_event' => '316',
+        ]);
     }
 }

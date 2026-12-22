@@ -27,6 +27,8 @@ Los mensajes entrantes se agrupan durante un minuto en la cola de base de datos.
 
 ## Operaciones postales
 
+La sincronización de rastreo se ejecuta en segundo plano para evitar que las solicitudes web excedan su tiempo máximo. En desarrollo, mantén activo `composer dev` (o `php artisan schedule:work`) para que el scheduler procese la cola `default`; si ejecutas el servidor por separado, inicia también un worker con `php artisan queue:work --queue=default`.
+
 El módulo `/tarifas` consulta el tarifario vigente de Delivery Express y permite cotizar EMS con Postar. Los tarifarios se consultan desde sus APIs y no se editan localmente. `/rastreo/nacional` lista paquetes SIOP y `/rastreo/internacional` lista paquetes SITRA; ambas pantallas permiten buscar guías, consultar sus eventos y sincronizar un rango de fechas.
 
 ## Learning Laravel

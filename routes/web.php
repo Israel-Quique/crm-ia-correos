@@ -2,7 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Auth;
-use App\Http\Controllers\OllamaController;
 use App\Http\Controllers\WhatsAppWebhookController;
 use App\Http\Controllers\WhatsAppMediaController;
 use Illuminate\Support\Facades\DB;
@@ -10,6 +9,7 @@ use App\Http\Controllers\UserRoleController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\MetaTemplatePreviewController;
 use App\Http\Controllers\AutomaticResponsesExportController;
+use App\Http\Controllers\EmailAttachmentController;
 
 Route::get('/', fn () => redirect()->route('login'));
 Route::view('/login', 'auth.login')->name('login');
@@ -69,7 +69,6 @@ Route::middleware('local.admin')->group(function () {
             ->where('created_at', '>=', $monthStart)
             ->where('created_at', '<', $nextMonthStart);
         $runningCampaignQuery = \App\Models\PostalCampaign::whereIn('status', ['running', 'active', 'en curso']);
-        try { $ollamaOnline = \Illuminate\Support\Facades\Http::timeout(1)->get(rtrim(config('services.ollama.url', 'http://127.0.0.1:11434'), '/') . '/api/tags')->successful(); } catch (\Throwable) { $ollamaOnline = false; }
         $packages = \App\Models\PostalPackage::query()->where(function ($query) use ($since) {
             $query->where('updated_at_api', '>=', $since)
                 ->orWhere('last_synced_at', '>=', $since)
@@ -117,7 +116,6 @@ Route::middleware('local.admin')->group(function () {
                 ->get(),
             'lastPackageSync' => \App\Models\PostalPackage::max('last_synced_at'),
             'apiErrors' => \App\Models\ApiRecord::whereIn('status', ['error', 'failed', 'failure'])->count(),
-            'ollamaOnline' => $ollamaOnline,
             'activities' => (clone $messages)->where('created_at', '>=', $since)->latest('created_at')->limit(5)->get(),
             'period' => $period,
             'deliveredPackages' => $deliveredPackages,
@@ -143,15 +141,10 @@ Route::middleware('local.admin')->group(function () {
     Route::post('/roles', [UserRoleController::class, 'storeRole'])->name('roles.store');
     Route::put('/roles/{role}', [UserRoleController::class, 'updateRole'])->name('roles.update');
     Route::delete('/roles/{role}', [UserRoleController::class, 'destroyRole'])->name('roles.destroy');
-    Route::post('/api/assistant/chat', [OllamaController::class, 'chat'])->name('assistant.chat');
-    Route::view('/assistant', 'assistant')->name('assistant');
     Route::redirect('/chat-automatizado', '/automatizacion');
     Route::view('/tarifas', 'tariffs')->name('tariffs');
     Route::view('/rastreo/nacional', 'postal-tracking', ['scope' => 'nacional'])->name('tracking.national');
     Route::view('/rastreo/internacional', 'postal-tracking', ['scope' => 'internacional'])->name('tracking.international');
-    Route::view('/assistant/seguimiento-nacional', 'prompt-manager', ['aiMode' => 'seguimiento_nacional'])->name('assistant.tracking.national');
-    Route::view('/assistant/seguimiento-internacional', 'prompt-manager', ['aiMode' => 'seguimiento_internacional'])->name('assistant.tracking.international');
-    Route::view('/assistant/cotizaciones', 'prompt-manager', ['aiMode' => 'cotizaciones'])->name('assistant.quotes');
     Route::view('/chat', 'chat')->name('chat');
     Route::get('/chat/media/{message}', [WhatsAppMediaController::class, 'show'])->name('whatsapp.media');
     Route::view('/automatizacion', 'automation')->name('automation');
@@ -162,7 +155,6 @@ Route::middleware('local.admin')->group(function () {
     Route::post('/configuraciones/preferencias', function () {
         $preferences = request()->validate([
             'test_mode' => ['required', 'boolean'],
-            'ai_enabled' => ['required', 'boolean'],
             'automatic_responses_enabled' => ['required', 'boolean'],
             'confirm_actions' => ['required', 'boolean'],
         ]);
@@ -174,9 +166,9 @@ Route::middleware('local.admin')->group(function () {
             );
             \App\Models\AuditLog::create([
                 'user_id' => Auth::id(),
-                'action' => $key === 'ai_enabled' ? ($value ? 'IA activada' : 'IA desactivada') : 'Configuración modificada',
-                'category' => $key === 'ai_enabled' ? 'ia' : 'configuracion',
-                'description' => $key === 'ai_enabled' ? 'El agente de inteligencia artificial fue '.($value ? 'activado' : 'desactivado').' desde Configuraciones.' : 'Se modificó la preferencia '.$key.'.',
+                'action' => 'Configuración modificada',
+                'category' => 'configuracion',
+                'description' => 'Se modificó la preferencia '.$key.'.',
                 'metadata' => ['setting' => $key, 'value' => (bool) $value],
                 'ip_address' => request()->ip(),
             ]);
@@ -187,7 +179,19 @@ Route::middleware('local.admin')->group(function () {
     Route::post('/configuraciones/sincronizacion', function () { DB::table('app_settings')->updateOrInsert(['key'=>'postal_sync_enabled'], ['value'=>request()->boolean('enabled') ? '1' : '0', 'updated_at'=>now()]); return back()->with('syncSettingSaved', 'Estado de sincronización actualizado.'); })->name('settings.sync');
     Route::post('/configuraciones/sincronizar-ahora', function (\App\Services\PostalApiSyncService $sync) { $data = request()->validate(['scope' => ['required', 'in:nacional,internacional'], 'from' => ['required', 'date'], 'to' => ['required', 'date', 'after_or_equal:from'], 'force' => ['sometimes', 'boolean']]); try { $result = $sync->sync($data['scope'], 1, $data['from'], $data['to'], $data['force'] ?? false); if ($result['skipped'] ?? false) return back()->with('syncNowMessage', 'Ya hay datos locales para todos los días del rango; no se consultó nuevamente la API. Activa “Forzar actualización” si necesitas volver a consultar.'); return back()->with('syncNowMessage', 'Sincronización '.($data['scope'] === 'nacional' ? 'nacional' : 'internacional').' completada: '.($result['received'] ?? 0).' paquetes recibidos.'); } catch (\Throwable $e) { report($e); return back()->with('syncNowError', 'No se pudo sincronizar: '.$e->getMessage()); } })->name('settings.sync-now');
     Route::view('/pruebas', 'tests')->name('tests');
-    Route::view('/campanas-postales', 'postal-campaign-registry', ['scope' => 'all'])->name('postal-campaigns');
+    Route::redirect('/campanas-postales', '/campanas/whatsapp')->name('postal-campaigns');
+    Route::view('/campanas/whatsapp', 'postal-campaign-registry', ['scope' => 'all', 'channel' => 'whatsapp'])->name('postal-campaigns.whatsapp');
+    Route::view('/campanas/sms', 'postal-campaign-registry', ['scope' => 'all', 'channel' => 'sms'])->name('postal-campaigns.sms');
+    Route::view('/campanas/correo-electronico', 'postal-campaign-registry', ['scope' => 'all', 'channel' => 'email'])->name('postal-campaigns.email');
+    Route::view('/correo-electronico/pruebas', 'email-test')->name('email.test');
+    Route::view('/correo-electronico/bandeja', 'email-inbox')->name('email.inbox');
+    Route::view('/correo-electronico/personalizados', 'email-event-templates')->name('email.event-templates');
+    Route::get('/correo-electronico/borradores/{draft}/adjuntos/{index}', [EmailAttachmentController::class, 'showDraftImage'])
+        ->whereNumber('draft')->whereNumber('index')->name('email.drafts.attachments.show');
+    Route::get('/correo-electronico/{emailMessage}/adjuntos/{index}', [EmailAttachmentController::class, 'show'])
+        ->whereNumber('emailMessage')->whereNumber('index')->name('email.attachments.show');
+    Route::get('/correo-electronico/{emailMessage}/adjuntos/{index}/descargar', [EmailAttachmentController::class, 'download'])
+        ->whereNumber('emailMessage')->whereNumber('index')->name('email.attachments.download');
     Route::redirect('/campanas-postales/nacional/registro', '/campanas-postales')->name('postal-campaigns.national.registry');
     Route::redirect('/campanas-postales/internacional/registro', '/campanas-postales')->name('postal-campaigns.international.registry');
     Route::redirect('/campanas-postales/nacional', '/campanas-postales')->name('postal-campaigns.national');

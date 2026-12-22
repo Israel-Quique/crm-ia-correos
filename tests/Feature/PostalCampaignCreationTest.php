@@ -9,12 +9,15 @@ use App\Livewire\PostalCampaignRegistry;
 use App\Livewire\PostalCampaignTemplates;
 use App\Livewire\WhatsAppTestNumbers;
 use App\Livewire\Chat;
+use App\Models\EmailEventTemplate;
+use App\Models\PostalEvent;
 use App\Models\PostalCampaign;
 use App\Models\PostalCampaignMessage;
 use App\Models\PostalPackage;
 use App\Models\User;
 use App\Models\WhatsAppMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -145,6 +148,8 @@ class PostalCampaignCreationTest extends TestCase
             ->assertRedirect(route('postal-campaigns'));
 
         $this->get(route('postal-campaigns'))
+            ->assertRedirect(route('postal-campaigns.whatsapp'));
+        $this->get(route('postal-campaigns.whatsapp'))
             ->assertOk()
             ->assertSee('Gestión unificada de campañas nacionales e internacionales.')
             ->assertSee('Total de registros')
@@ -195,18 +200,275 @@ class PostalCampaignCreationTest extends TestCase
         }
     }
 
-    public function test_sidebar_has_one_campaigns_link_and_hides_scope_specific_template_links(): void
+    public function test_sidebar_separates_campaigns_by_channel_and_hides_scope_specific_template_links(): void
     {
         $this->actingAs(User::factory()->create());
 
         $this->get(route('postal-campaigns'))
+            ->assertRedirect(route('postal-campaigns.whatsapp'));
+        $this->get(route('postal-campaigns.whatsapp'))
             ->assertOk()
-            ->assertSee('href="'.route('postal-campaigns').'"', false)
-            ->assertSee('<em>Campañas</em>', false)
+            ->assertSee('<summary class="nav-label">WHATSAPP</summary>', false)
+            ->assertSee('<summary class="nav-label">SMS</summary>', false)
+            ->assertSee('<summary class="nav-label">CORREO ELECTRÓNICO</summary>', false)
+            ->assertSee('href="'.route('postal-campaigns.whatsapp').'"', false)
+            ->assertSee('href="'.route('postal-campaigns.sms').'"', false)
+            ->assertSee('href="'.route('postal-campaigns.email').'"', false)
             ->assertDontSee('Campañas nacionales')
             ->assertDontSee('Campañas internacionales')
             ->assertDontSee('Mensajes predeterminados nacionales')
             ->assertDontSee('Mensajes predeterminados internacionales');
+    }
+
+    public function test_campaign_registry_routes_filter_by_channel(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+
+        foreach (['whatsapp', 'sms', 'email'] as $channel) {
+            PostalCampaign::create([
+                'user_id' => $user->id,
+                'name' => 'Campaña '.$channel,
+                'channel' => $channel,
+                'filters' => ['scope' => 'all'],
+                'events' => [],
+                'template' => 'Mensaje de prueba',
+                'status' => 'prepared',
+                'total' => 1,
+                'pending' => 1,
+            ]);
+        }
+
+        Livewire::test(PostalCampaignRegistry::class, ['channel' => 'whatsapp'])
+            ->assertSee('Campaña whatsapp')
+            ->assertDontSee('Campaña sms')
+            ->assertDontSee('Campaña email');
+
+        Livewire::test(PostalCampaignRegistry::class, ['channel' => 'sms'])
+            ->assertSee('Campaña sms')
+            ->assertDontSee('Campaña whatsapp')
+            ->assertDontSee('Campaña email');
+
+        Livewire::test(PostalCampaignRegistry::class, ['channel' => 'email'])
+            ->assertSee('Campaña email')
+            ->assertDontSee('Campaña whatsapp')
+            ->assertDontSee('Campaña sms');
+    }
+
+    public function test_email_campaign_import_has_a_separate_modal_and_creates_messages_from_the_file(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->get(route('postal-campaigns.email'))
+            ->assertOk()
+            ->assertSee('Importar Excel')
+            ->assertSee('＋ Crear campaña')
+            ->assertSee('registryImportCampaign')
+            ->assertSee('registryCreateCampaign');
+
+        Livewire::test(PostalCampaignRegistry::class, ['channel' => 'email'])
+            ->call('openImportCampaign')
+            ->assertSet('showImportCampaign', true)
+            ->assertSet('showCreateCampaign', false)
+            ->call('openCreateCampaign')
+            ->assertSet('showCreateCampaign', true)
+            ->assertSet('showImportCampaign', false);
+
+        Livewire::test(PostalCampaignManager::class, [
+            'channel' => 'email',
+            'modalMode' => true,
+        ])
+            ->assertSee('Filtrar paquetes')
+            ->assertDontSee('Importar destinatarios desde Excel')
+            ->assertDontSee('campaignFileInput', false);
+
+        Livewire::test(PostalCampaignManager::class, [
+            'channel' => 'email',
+            'modalMode' => true,
+            'importMode' => true,
+        ])
+            ->set('emailEventMode', false)
+            ->assertSee('Importa tus destinatarios')
+            ->assertSee('Nombre de la campaña')
+            ->assertSee('Archivo de destinatarios')
+            ->assertDontSee('Filtrar paquetes')
+            ->set('campaignFile', UploadedFile::fake()->createWithContent(
+                'destinatarios.csv',
+                "Consignee,Email\nMaría Pérez,maria@example.com\nSin correo,\n",
+            ))
+            ->assertSet('importRows', 2)
+            ->assertSet('importEmails', 1)
+            ->assertSee('María')
+            ->set('campaignName', 'Oferta de diciembre')
+            ->set('template', 'Hola {recipient}, conoce nuestras novedades.')
+            ->call('prepareCampaign')
+            ->assertHasNoErrors()
+            ->assertDispatched('campaign-created', count: 1)
+            ->assertDispatched('campaign-modal-close');
+
+        $campaign = PostalCampaign::where('name', 'Oferta de diciembre')->firstOrFail();
+        $this->assertSame('email', $campaign->channel);
+        $this->assertSame('prepared', $campaign->status);
+        $this->assertSame(1, $campaign->total);
+        $this->assertDatabaseHas('postal_campaign_messages', [
+            'postal_campaign_id' => $campaign->id,
+            'email' => 'maria@example.com',
+            'message' => 'Hola María Pérez, conoce nuestras novedades.',
+        ]);
+
+        Queue::fake();
+        Livewire::test(PostalCampaignRegistry::class, ['channel' => 'email'])
+            ->call('sendCampaign', $campaign->id)
+            ->assertSee('Envío de correos iniciado');
+        Queue::assertPushed(SendPostalCampaignMessages::class, fn (SendPostalCampaignMessages $job): bool => $job->campaignId === $campaign->id);
+    }
+
+    public function test_email_campaign_uses_saved_package_emails_instead_of_phone_numbers(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        EmailEventTemplate::create([
+            'scope' => 'nacional',
+            'category' => 'Recibido Origen',
+            'name' => 'Aviso de admisión',
+            'subject' => 'Aviso de {tracking_number}',
+            'body' => '<p>Hola {recipient}, tu paquete está en {current_event}.</p>',
+        ]);
+        $withEmail = PostalPackage::create([
+            'source' => 'siop',
+            'scope' => 'nacional',
+            'external_id' => 'email-package',
+            'tracking_number' => 'C0007A15474BO',
+            'recipient' => 'Destinatario con correo',
+            'email' => 'destinatario@example.com',
+            'current_event' => 'Paquete recibido del cliente.',
+            'updated_at_api' => now(),
+        ]);
+        PostalEvent::create([
+            'postal_package_id' => $withEmail->id,
+            'source_event' => '295',
+            'event_name' => 'Paquete recibido del cliente.',
+            'event_at' => now()->subMinute(),
+        ]);
+        PostalPackage::create([
+            'source' => 'siop',
+            'scope' => 'nacional',
+            'external_id' => 'package-without-email',
+            'tracking_number' => 'C0007A15475BO',
+            'phone' => '+59170000001',
+            'updated_at_api' => now(),
+        ]);
+        PostalPackage::create([
+            'source' => 'siop',
+            'scope' => 'nacional',
+            'external_id' => 'package-with-invalid-email',
+            'tracking_number' => 'C0007A15476BO',
+            'email' => 'not-an-email',
+            'updated_at_api' => now(),
+        ]);
+
+        Livewire::test(PostalCampaignManager::class, [
+            'scope' => 'nacional',
+            'channel' => 'email',
+            'modalMode' => true,
+        ])
+            ->set('testMode', true)
+            ->set('campaignName', 'Aviso por correo')
+            ->set('template', 'Hola {recipient}, guía {tracking_number}: {current_event}.')
+            ->call('applyFilters')
+            ->assertSee('correo electrónico válido')
+            ->call('prepareCampaign')
+            ->assertHasNoErrors()
+            ->assertDispatched('campaign-created', count: 1);
+
+        $campaign = PostalCampaign::where('name', 'Aviso por correo')->firstOrFail();
+        $message = $campaign->messages()->firstOrFail();
+        $this->assertSame('email', $campaign->channel);
+        $this->assertSame('prepared', $campaign->status);
+        $this->assertSame($withEmail->id, $message->postal_package_id);
+        $this->assertSame('destinatario@example.com', $message->email);
+        $this->assertNull($message->phone);
+        $this->assertSame('Aviso de C0007A15474BO', $message->email_subject);
+        $this->assertSame('html', $message->body_format);
+        $this->assertStringContainsString('Hola Destinatario con correo, tu paquete está en Paquete recibido del cliente.', $message->message);
+        $this->assertSame(1, $campaign->total);
+    }
+
+    public function test_email_import_classifies_xlsx_mailto_links_and_keeps_missing_addresses_unfilled(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $path = tempnam(sys_get_temp_dir(), 'crm-email-import-');
+        $archive = new \ZipArchive();
+        $this->assertSame(true, $archive->open($path, \ZipArchive::OVERWRITE));
+        $archive->addFromString('xl/sharedStrings.xml', <<<'XML'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="4" uniqueCount="4">
+<si><t>Consignee</t></si><si><t>Email</t></si><si><t>Ivan Robles</t></si><si><t>Mario Perez</t></si>
+</sst>
+XML);
+        $archive->addFromString('xl/worksheets/sheet1.xml', <<<'XML'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetData>
+<row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>
+<row r="2"><c r="A2" t="s"><v>2</v></c><c r="C2" t="inlineStr"><is><t>"Iván Robles Bernal" &lt;ivan.robles@correos.gob.bo&gt;</t></is></c></row>
+<row r="3"><c r="A3" t="inlineStr"><is><t>Elena Ruiz</t></is></c><c r="C3" t="inlineStr"><is><t>Correo de Elena Ruiz</t></is></c></row>
+<row r="4"><c r="A4" t="s"><v>3</v></c></row>
+</sheetData>
+<hyperlinks><hyperlink ref="C3" r:id="rId1"/></hyperlinks>
+</worksheet>
+XML);
+        $archive->addFromString('xl/worksheets/_rels/sheet1.xml.rels', <<<'XML'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="mailto:elena.ruiz@correos.gob.bo" TargetMode="External"/>
+</Relationships>
+XML);
+        $archive->close();
+
+        try {
+            Livewire::test(PostalCampaignManager::class, [
+                'channel' => 'email',
+                'modalMode' => true,
+                'importMode' => true,
+            ])
+                ->set('campaignFile', UploadedFile::fake()->createWithContent('destinatarios.xlsx', file_get_contents($path)))
+                ->assertSet('importRows', 3)
+                ->assertSet('importEmails', 2)
+                ->assertSee('ivan.robles@correos.gob.bo')
+                ->assertSee('elena.ruiz@correos.gob.bo')
+                ->assertSee('2 correos encontrados · 1 sin correo válido')
+                ->assertSee('Sin correo válido');
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_email_import_matches_confirmed_addresses_using_first_name_and_first_surname(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $component = Livewire::test(PostalCampaignManager::class, [
+            'channel' => 'email',
+            'modalMode' => true,
+            'importMode' => true,
+        ])
+            ->set('campaignFile', UploadedFile::fake()->createWithContent(
+                'destinatarios.csv',
+                "Consignee,Email\nIvan Robles,\nIvan Manuel Robles Bernal,\nPatrick Penaloza,\nPatrick Antonio Penaloza Flores,\nAdrian Perez,\n",
+            ))
+            ->assertSet('importRows', 5)
+            ->assertSet('importEmails', 4)
+            ->assertSee('ivan.robles@correos.gob.bo')
+            ->assertSee('patrick.penaloza@correos.gob.bo')
+            ->assertSee('4 correos encontrados · 1 sin correo válido');
+
+        $preview = $component->instance()->importPreview;
+        $this->assertSame('Ivan', $preview[1]['first_name']);
+        $this->assertSame('Robles', $preview[1]['first_surname']);
+        $this->assertSame('Penaloza', $preview[3]['first_surname']);
+        $this->assertSame('', $preview[4]['email']);
     }
 
     public function test_unified_campaign_registry_shows_national_and_international_campaigns(): void
@@ -1292,7 +1554,7 @@ class PostalCampaignCreationTest extends TestCase
         [$campaign, $message] = $this->createPreparedCampaign('nacional', false);
 
         Livewire::test(PostalCampaignRegistry::class, ['scope' => 'nacional'])
-            ->assertSee('Enviar pendientes')
+            ->assertSee('Enviar')
             ->call('sendCampaign', $campaign->id)
             ->assertSee('Envío iniciado')
             ->call('processNextCampaignMessage')
@@ -1406,6 +1668,69 @@ class PostalCampaignCreationTest extends TestCase
             ->call('openCampaignInfo', $campaign->id)
             ->assertSee('Error al enviar')
             ->assertSee('WhatsApp rechazó el mensaje.');
+    }
+
+    public function test_email_campaign_details_show_address_or_explain_that_it_is_missing(): void
+    {
+        $user = User::factory()->create();
+        $package = PostalPackage::create([
+            'source' => 'siop',
+            'scope' => 'nacional',
+            'external_id' => 'email-without-address',
+            'tracking_number' => 'EN000001234BO',
+            'recipient' => 'Carlos Pérez',
+        ]);
+        $campaign = PostalCampaign::create([
+            'user_id' => $user->id,
+            'name' => 'Aviso por correo',
+            'channel' => 'email',
+            'campaign_type' => 'operativa',
+            'filters' => ['scope' => 'nacional'],
+            'events' => [],
+            'template' => 'Aviso postal',
+            'interval_seconds' => 30,
+            'test_mode' => false,
+            'status' => 'sending',
+            'total' => 3,
+            'sent' => 1,
+            'pending' => 2,
+        ]);
+        $missingAddress = $campaign->messages()->create([
+            'postal_package_id' => $package->id,
+            'message' => 'Hola Carlos, tu paquete está en camino.',
+            'status' => 'pending',
+        ]);
+        $campaign->messages()->create([
+            'email' => 'ana@example.test',
+            'message' => 'Hola Ana, tu paquete está en camino.',
+            'status' => 'sent',
+        ]);
+        $invalidAddress = $campaign->messages()->create([
+            'email' => 'no-es-un-correo',
+            'message' => 'Hola, tu paquete está en camino.',
+            'status' => 'pending',
+        ]);
+
+        app()->call([new SendPostalCampaignMessages($campaign->id), 'handle']);
+
+        $this->assertSame(
+            'No se envió: el destinatario no tiene una dirección de correo electrónico registrada.',
+            $missingAddress->fresh()->error_message,
+        );
+        $this->assertSame(
+            'No se envió: la dirección "no-es-un-correo" no es válida.',
+            $invalidAddress->fresh()->error_message,
+        );
+
+        Livewire::test(PostalCampaignRegistry::class, ['channel' => 'email'])
+            ->call('openCampaignInfo', $campaign->id)
+            ->assertSee('ana@example.test')
+            ->assertSee('no-es-un-correo')
+            ->assertSee('No se envió: la dirección "no-es-un-correo" no es válida.')
+            ->assertSee('Sin correo asignado')
+            ->assertSee('Guía: EN000001234BO')
+            ->assertSee('Destinatario: Carlos Pérez')
+            ->assertSee('No se envió: el destinatario no tiene una dirección de correo electrónico registrada.');
     }
 
     public function test_campaign_message_row_shows_delivery_and_reply_status_and_opens_its_chat(): void
@@ -1672,7 +1997,7 @@ class PostalCampaignCreationTest extends TestCase
 
         $campaign->update(['interval_seconds' => 0]);
         $component = Livewire::test(PostalCampaignRegistry::class, ['scope' => 'nacional'])
-            ->assertSee('Enviar pendientes')
+            ->assertSee('Enviar')
             ->call('sendCampaign', $campaign->id)
             ->call('processNextCampaignMessage')
             ->assertSee('Envío finalizado: 1 enviado(s), 1 fallido(s).')
@@ -1728,10 +2053,10 @@ class PostalCampaignCreationTest extends TestCase
         $campaign->update(['total' => 2, 'sent' => 1, 'pending' => 1, 'status' => 'partial']);
 
         Livewire::test(PostalCampaignRegistry::class, ['scope' => 'nacional'])
-            ->assertSee('Cancelar envíos')
+            ->assertSee('Cancelar')
             ->call('cancelCampaign', $campaign->id)
             ->assertSee('Envíos pendientes cancelados. Los mensajes ya enviados se conservaron.')
-            ->assertSee('Cancelled');
+            ->assertSee('Cancelada');
 
         $this->assertDatabaseHas('postal_campaign_messages', [
             'id' => $pendingMessage->id,
@@ -1755,7 +2080,7 @@ class PostalCampaignCreationTest extends TestCase
         Queue::fake();
 
         $component = Livewire::test(PostalCampaignRegistry::class, ['scope' => 'nacional'])
-            ->assertSee('Cancelar envíos')
+            ->assertSee('Cancelar')
             ->assertDontSee('Editar')
             ->assertDontSee('Información')
             ->call('sendCampaign', $campaign->id)

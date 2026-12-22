@@ -19,6 +19,7 @@ class PostalCampaignRegistry extends Component
     use WithPagination;
 
     public string $scope = 'all';
+    public string $channel = 'all';
     public string $campaignSearch = '';
     public string $campaignStatus = '';
     public string $campaignPeriodFrom = '';
@@ -28,25 +29,47 @@ class PostalCampaignRegistry extends Component
     public ?string $campaignFeedback = null;
     public ?string $campaignError = null;
     public bool $showCreateCampaign = false;
+    public bool $showImportCampaign = false;
     public ?int $infoCampaignId = null;
     public int $infoPage = 1;
     public string $infoSearch = '';
     public string $infoStatus = 'all';
 
-    public function mount(string $scope = 'all'): void
+    public function mount(string $scope = 'all', string $channel = 'all'): void
     {
         $this->scope = in_array($scope, ['all', 'nacional', 'internacional'], true) ? $scope : 'all';
+        $this->channel = in_array($channel, ['all', 'whatsapp', 'sms', 'email'], true) ? $channel : 'all';
+    }
+
+    public function getChannelLabelProperty(): string
+    {
+        return match ($this->channel) {
+            'whatsapp' => 'WhatsApp',
+            'sms' => 'SMS',
+            'email' => 'Correo electrónico',
+            default => 'Todos los medios',
+        };
     }
 
     public function openCreateCampaign(): void
     {
+        $this->showImportCampaign = false;
         $this->showCreateCampaign = true;
+    }
+
+    public function openImportCampaign(): void
+    {
+        abort_unless($this->channel === 'email', 404);
+        $this->showCreateCampaign = false;
+        $this->showImportCampaign = true;
     }
 
     #[On('campaign-created')]
     public function campaignCreated(int $count): void
     {
-        $this->campaignFeedback = "Campaña creada; envío automático iniciado para {$count} paquete(s).";
+        $this->campaignFeedback = $this->channel === 'email'
+            ? "Campaña de correo preparada con {$count} destinatario(s)."
+            : "Campaña creada; envío automático iniciado para {$count} paquete(s).";
         $this->campaignError = null;
     }
 
@@ -74,6 +97,10 @@ class PostalCampaignRegistry extends Component
     private function campaignQuery(): Builder
     {
         $query = $this->applyCampaignScope(PostalCampaign::query());
+
+        if ($this->channel !== 'all') {
+            $query->where('channel', $this->channel);
+        }
 
         if (trim($this->campaignSearch) !== '') {
             $query->whereLike('name', '%'.trim($this->campaignSearch).'%');
@@ -204,6 +231,32 @@ class PostalCampaignRegistry extends Component
         return $page;
     }
 
+    public function campaignMessagePreview(PostalCampaignMessage $message): string
+    {
+        $body = $message->message;
+        if ($message->body_format === 'html') {
+            $document = new \DOMDocument('1.0', 'UTF-8');
+            $previousErrorSetting = libxml_use_internal_errors(true);
+            $document->loadHTML('<?xml encoding="UTF-8">'.$body);
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousErrorSetting);
+
+            $content = (new \DOMXPath($document))->query(
+                '//*[contains(concat(" ", normalize-space(@class), " "), " email-event-content ")]',
+            )?->item(0);
+            if ($content instanceof \DOMNode) {
+                $body = $content->textContent;
+            } else {
+                $body = preg_replace('~<(style|script)\b[^>]*>.*?</\1>~is', ' ', $body) ?? $body;
+            }
+        }
+
+        $text = html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('/\s+/', ' ', trim($text)) ?? '';
+
+        return \Illuminate\Support\Str::limit($text, 180);
+    }
+
     public function getInfoMessageCountsProperty(): array
     {
         if (! $this->infoCampaignId) {
@@ -255,7 +308,7 @@ class PostalCampaignRegistry extends Component
                 $query->whereHas(
                     'package',
                     fn (Builder $packageQuery) => $packageQuery->whereLike('tracking_number', '%'.$search.'%'),
-                );
+                )->orWhereLike('email', '%'.$search.'%');
                 foreach ($phoneTerms as $term) {
                     $query->orWhereLike('phone', '%'.$term.'%');
                 }
@@ -374,6 +427,11 @@ class PostalCampaignRegistry extends Component
     {
         $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
 
+        if (! in_array($campaign->channel, ['whatsapp', 'email'], true)) {
+            $this->campaignError = 'El envío de '.($campaign->channel === 'sms' ? 'SMS' : 'correo electrónico').' estará disponible cuando se configure su proveedor.';
+            return;
+        }
+
         if ($campaign->status === 'sending') {
             $this->campaignError = 'Esta campaña ya se está enviando.';
             return;
@@ -387,12 +445,21 @@ class PostalCampaignRegistry extends Component
         $this->campaignFeedback = null;
         $this->campaignError = null;
         $campaign->update(['status' => 'sending']);
+        if ($campaign->channel === 'email') {
+            \App\Jobs\SendPostalCampaignMessages::dispatch($campaign->id);
+            $this->campaignFeedback = 'Envío de correos iniciado; el progreso se actualizará automáticamente.';
+            return;
+        }
         $this->campaignFeedback = 'Envío iniciado. Los mensajes se procesarán uno por uno y el progreso se actualizará automáticamente.';
     }
 
     public function pauseCampaign(int $id): void
     {
         $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
+        if (! in_array($campaign->channel, ['whatsapp', 'email'], true)) {
+            $this->campaignError = 'Este canal todavía no tiene un proveedor de envío configurado.';
+            return;
+        }
         if ($campaign->status !== 'sending') {
             $this->campaignError = 'Solo se puede pausar una campaña en proceso.';
             return;
@@ -405,11 +472,18 @@ class PostalCampaignRegistry extends Component
     public function resumeCampaign(int $id): void
     {
         $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
+        if (! in_array($campaign->channel, ['whatsapp', 'email'], true)) {
+            $this->campaignError = 'Este canal todavía no tiene un proveedor de envío configurado.';
+            return;
+        }
         if ($campaign->status !== 'paused') {
             $this->campaignError = 'Solo se puede reanudar una campaña pausada.';
             return;
         }
         $campaign->update(['status' => 'sending']);
+        if ($campaign->channel === 'email') {
+            \App\Jobs\SendPostalCampaignMessages::dispatch($campaign->id);
+        }
         $this->campaignFeedback = 'Campaña reanudada.';
         $this->campaignError = null;
     }
@@ -417,6 +491,10 @@ class PostalCampaignRegistry extends Component
     public function retryFailedCampaign(int $id): void
     {
         $campaign = $this->applyCampaignScope(PostalCampaign::query()->whereKey($id))->firstOrFail();
+        if (! in_array($campaign->channel, ['whatsapp', 'email'], true)) {
+            $this->campaignError = 'Este canal todavía no tiene un proveedor de envío configurado.';
+            return;
+        }
         $failed = $campaign->messages()->where('status', 'failed')->count();
 
         if ($failed === 0) {
@@ -447,8 +525,13 @@ class PostalCampaignRegistry extends Component
 
     public function processNextCampaignMessage(WhatsAppCloudApiService $whatsapp, WhatsAppTestNumberRegistry $testNumbers): void
     {
+        if ($this->channel !== 'whatsapp') {
+            return;
+        }
+
         $campaignQuery = $this->applyCampaignScope(PostalCampaign::query());
         $campaign = $campaignQuery
+            ->where('channel', 'whatsapp')
             ->where('status', 'sending')
             ->where('pending', '>', 0)
             ->oldest('updated_at')

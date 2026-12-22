@@ -12,7 +12,6 @@ use App\Services\PostalTrackingNumberParser;
 use App\Services\PostarQuoteService;
 use App\Services\WhatsAppDecisionTreeService;
 use App\Services\LanguageService;
-use App\Services\OllamaService;
 use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 use Illuminate\Support\Str;
@@ -263,7 +262,7 @@ class AutomaticDecisionTrees extends Component
     {
         if (! in_array($this->simulatorLanguage, ['en', 'pt', 'fr', 'de', 'it', 'ru', 'zh', 'ja'], true)) return $message;
 
-        // Fallback local para las intenciones frecuentes cuando Ollama no está disponible.
+        // Normaliza expresiones frecuentes para que las reglas locales las reconozcan.
         $normalized = $this->normalizeSimulatorText($message);
         $normalized = preg_replace('/\bhow much does it cost to send\b/u', 'cuanto cuesta enviar', $normalized) ?? $normalized;
         $normalized = preg_replace('/\bhow much is it to send\b/u', 'cuanto cuesta enviar', $normalized) ?? $normalized;
@@ -333,19 +332,7 @@ class AutomaticDecisionTrees extends Component
                     continue;
                 }
                 $localFallback = $this->localSimulatorReplyTranslation($text);
-                if ($localFallback !== null) {
-                    $this->simulatorMessages[$index]['text'] = $localFallback;
-                    continue;
-                }
-                try {
-                    $this->simulatorMessages[$index]['text'] = app(OllamaService::class)
-                        ->translate($text, $this->simulatorLanguage);
-                } catch (Throwable $exception) {
-                    report($exception);
-                    if ($localFallback !== null) {
-                        $this->simulatorMessages[$index]['text'] = $localFallback;
-                    }
-                }
+                $this->simulatorMessages[$index]['text'] = $localFallback ?? $text;
             } catch (Throwable $exception) {
                 report($exception);
             }
