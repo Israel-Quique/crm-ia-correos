@@ -5,6 +5,7 @@ use App\Models\PostalEvent;
 use App\Models\PostalPackage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class PostalApiSyncService
@@ -106,8 +107,26 @@ class PostalApiSyncService
         $new = ! $package->exists;
         $events = $item['eventos'] ?? $item['events'] ?? $item['movimientos'] ?? data_get($item, 'tracking.events', data_get($item, 'history', []));
         if (is_array($events) && isset($events['data']) && is_array($events['data'])) $events = $events['data'];
+        $hasSourceEvents = is_array($events) && $events !== [];
+        $events = $this->validEvents($events, $source, $tracking);
+        if ($new && $hasSourceEvents && $events === []) return null;
+
         $latest = $this->latestEvent($events);
-        $updatedAt = $this->date($latest['date'] ?? ($item['updated_at'] ?? $item['fecha_actualizacion'] ?? null));
+        $updatedAt = $latest !== []
+            ? $this->date($latest['date'])
+            : ($hasSourceEvents
+                ? $package->updated_at_api
+                : $this->date($item['updated_at'] ?? $item['fecha_actualizacion'] ?? null));
+        if ($updatedAt?->isFuture()) {
+            Log::warning('Se omitió un paquete con fecha de actualización futura.', [
+                'source' => $source,
+                'tracking_number' => $tracking,
+                'updated_at_api' => $updatedAt->toIso8601String(),
+            ]);
+
+            return null;
+        }
+
         // Manual syncs respect the requested date range; scheduled syncs still
         // refresh existing guides if the provider returns an older event.
         if ($updatedAt && ($updatedAt->lt($from) || $updatedAt->gt($to))) {
@@ -125,6 +144,12 @@ class PostalApiSyncService
             'remitente.contacto.telefono', 'remitente.contacto.celular',
             'telefono_remitente', 'celular_remitente',
         ]);
+        $email = $this->firstValue($item, [
+            'correo_electronico', 'email', 'correo',
+            'destinatario.correo_electronico', 'destinatario.email', 'destinatario.correo',
+            'destinatario.contacto.correo_electronico', 'destinatario.contacto.email',
+            'recipient.email', 'recipient_email',
+        ]);
         $package->fill([
             'scope' => $scope,
             'tracking_number' => $tracking ?: $externalId,
@@ -132,7 +157,10 @@ class PostalApiSyncService
             'recipient' => data_get($item, 'destinatario.nombre', $item['recipient'] ?? null),
             'origin_phone' => $originPhone,
             'phone' => $phone,
-            'current_event' => $latest['name'] ?? ($item['estado_postal'] ?? $item['status'] ?? null),
+            'email' => $email,
+            'current_event' => $latest['name'] ?? ($hasSourceEvents
+                ? $package->current_event
+                : ($item['estado_postal'] ?? $item['status'] ?? null)),
             'destination_branch' => $this->firstValue($item, [
                 'destino.departamento',
                 'destino.nombre_destino',
@@ -164,6 +192,51 @@ class PostalApiSyncService
 
         return $new ? 'created' : 'updated';
     }
+
+    private function validEvents(mixed $events, string $source, string $tracking): array
+    {
+        if (! is_array($events)) {
+            return [];
+        }
+
+        $valid = [];
+        foreach ($events as $event) {
+            if (! is_array($event)) {
+                continue;
+            }
+
+            $date = $this->date(
+                $event['fecha'] ?? $event['date'] ?? $event['fecha_evento'] ?? $event['event_date'] ?? $event['created_at'] ?? null,
+            );
+            if (! $date) {
+                Log::warning('Se omitió un evento postal sin fecha válida.', [
+                    'source' => $source,
+                    'tracking_number' => $tracking,
+                    'source_event' => $event['evento_id'] ?? $event['codigo_evento'] ?? $event['event_code'] ?? $event['code'] ?? null,
+                ]);
+
+                continue;
+            }
+
+            if ($date->isFuture()) {
+                Log::warning('Se omitió un evento postal con fecha futura.', [
+                    'source' => $source,
+                    'tracking_number' => $tracking,
+                    'source_event' => $event['evento_id'] ?? $event['codigo_evento'] ?? $event['event_code'] ?? $event['code'] ?? null,
+                    'event_at' => $date->toIso8601String(),
+                ]);
+
+                continue;
+            }
+
+            $sourceEvent = (string) ($event['evento_id'] ?? $event['codigo_evento'] ?? $event['event_code'] ?? $event['code'] ?? 'unknown');
+            $identity = $sourceEvent.'|'.$date->format('Y-m-d H:i:s');
+            $valid[$identity] = $event;
+        }
+
+        return array_values($valid);
+    }
+
     private function hasLocalCoverage(string $source, Carbon $from, Carbon $to): bool
     {
         $dates = PostalPackage::query()

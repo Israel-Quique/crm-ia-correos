@@ -2,7 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Auth;
-use App\Http\Controllers\OllamaController;
 use App\Http\Controllers\WhatsAppWebhookController;
 use App\Http\Controllers\WhatsAppMediaController;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +10,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\MetaTemplatePreviewController;
 use App\Http\Controllers\AutomaticResponsesExportController;
 use App\Http\Controllers\ReportsController;
+use App\Http\Controllers\EmailAttachmentController;
 
 Route::get('/', fn () => redirect()->route('login'));
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
@@ -136,16 +136,11 @@ Route::middleware('local.admin')->group(function () {
     Route::post('/roles', [UserRoleController::class, 'storeRole'])->middleware('permission:gestionar-roles')->name('roles.store');
     Route::put('/roles/{role}', [UserRoleController::class, 'updateRole'])->middleware('permission:gestionar-roles')->name('roles.update');
     Route::delete('/roles/{role}', [UserRoleController::class, 'destroyRole'])->middleware('permission:gestionar-roles')->name('roles.destroy');
-    Route::post('/api/assistant/chat', [OllamaController::class, 'chat'])->middleware('permission:gestionar-flujos')->name('assistant.chat');
-    Route::view('/assistant', 'assistant')->middleware('permission:gestionar-flujos')->name('assistant');
     Route::redirect('/chat-automatizado', '/automatizacion');
     Route::view('/tarifas', 'tariffs')->middleware('permission:consultar-tarifas')->name('tariffs');
     Route::view('/rastreo/nacional', 'postal-tracking', ['scope' => 'nacional'])->middleware('permission:ver-rastreo')->name('tracking.national');
     Route::view('/rastreo/internacional', 'postal-tracking', ['scope' => 'internacional'])->middleware('permission:ver-rastreo')->name('tracking.international');
     Route::view('/reclamos-postales', 'postal-claims', ['mode' => 'table'])->middleware('permission:gestionar-reclamos')->name('postal-claims');
-    Route::view('/assistant/seguimiento-nacional', 'prompt-manager', ['aiMode' => 'seguimiento_nacional'])->middleware('permission:gestionar-flujos')->name('assistant.tracking.national');
-    Route::view('/assistant/seguimiento-internacional', 'prompt-manager', ['aiMode' => 'seguimiento_internacional'])->middleware('permission:gestionar-flujos')->name('assistant.tracking.international');
-    Route::view('/assistant/cotizaciones', 'prompt-manager', ['aiMode' => 'cotizaciones'])->middleware('permission:gestionar-flujos')->name('assistant.quotes');
     Route::view('/chat', 'chat')->middleware('permission:ver-chat')->name('chat');
     Route::get('/chat/media/{message}', [WhatsAppMediaController::class, 'show'])->middleware('permission:ver-chat')->name('whatsapp.media');
     Route::view('/automatizacion', 'automation')->middleware('permission:gestionar-flujos')->name('automation');
@@ -173,7 +168,6 @@ Route::middleware('local.admin')->group(function () {
     Route::post('/configuraciones/preferencias', function () {
         $preferences = request()->validate([
             'test_mode' => ['required', 'boolean'],
-            'ai_enabled' => ['required', 'boolean'],
             'automatic_responses_enabled' => ['required', 'boolean'],
             'confirm_actions' => ['required', 'boolean'],
         ]);
@@ -185,9 +179,9 @@ Route::middleware('local.admin')->group(function () {
             );
             \App\Models\AuditLog::create([
                 'user_id' => Auth::id(),
-                'action' => $key === 'ai_enabled' ? ($value ? 'IA activada' : 'IA desactivada') : 'Configuración modificada',
-                'category' => $key === 'ai_enabled' ? 'ia' : 'configuracion',
-                'description' => $key === 'ai_enabled' ? 'El agente de inteligencia artificial fue '.($value ? 'activado' : 'desactivado').' desde Configuraciones.' : 'Se modificó la preferencia '.$key.'.',
+                'action' => 'Configuración modificada',
+                'category' => 'configuracion',
+                'description' => 'Se modificó la preferencia '.$key.'.',
                 'metadata' => ['setting' => $key, 'value' => (bool) $value],
                 'ip_address' => request()->ip(),
             ]);
@@ -198,7 +192,16 @@ Route::middleware('local.admin')->group(function () {
     Route::post('/configuraciones/sincronizacion', function () { DB::table('app_settings')->updateOrInsert(['key'=>'postal_sync_enabled'], ['value'=>request()->boolean('enabled') ? '1' : '0', 'updated_at'=>now()]); return back()->with('syncSettingSaved', 'Estado de sincronización actualizado.'); })->middleware('permission:gestionar-configuracion')->name('settings.sync');
     Route::post('/configuraciones/sincronizar-ahora', function (\App\Services\PostalApiSyncService $sync) { $data = request()->validate(['scope' => ['required', 'in:nacional,internacional'], 'from' => ['required', 'date'], 'to' => ['required', 'date', 'after_or_equal:from'], 'force' => ['sometimes', 'boolean']]); try { $result = $sync->sync($data['scope'], 1, $data['from'], $data['to'], $data['force'] ?? false); if ($result['skipped'] ?? false) return back()->with('syncNowMessage', 'Ya hay datos locales para todos los días del rango; no se consultó nuevamente a la API. Activa “Forzar actualización” si necesitas volver a consultar.'); return back()->with('syncNowMessage', 'Sincronización '.($data['scope'] === 'nacional' ? 'nacional' : 'internacional').' completada: '.($result['received'] ?? 0).' paquetes recibidos.'); } catch (\Throwable $e) { report($e); return back()->with('syncNowError', 'No se pudo sincronizar: '.$e->getMessage()); } })->middleware('permission:gestionar-configuracion')->name('settings.sync-now');
     Route::view('/pruebas', 'tests')->middleware('permission:gestionar-configuracion')->name('tests');
-    Route::view('/campanas-postales', 'postal-campaign-registry', ['scope' => 'all'])->middleware('permission:gestionar-campanas')->name('postal-campaigns');
+    Route::redirect('/campanas-postales', '/campanas/whatsapp')->middleware('permission:gestionar-campanas')->name('postal-campaigns');
+    Route::view('/campanas/whatsapp', 'postal-campaign-registry', ['scope' => 'all', 'channel' => 'whatsapp'])->middleware('permission:gestionar-campanas')->name('postal-campaigns.whatsapp');
+    Route::view('/campanas/sms', 'postal-campaign-registry', ['scope' => 'all', 'channel' => 'sms'])->middleware('permission:gestionar-campanas')->name('postal-campaigns.sms');
+    Route::view('/campanas/correo-electronico', 'postal-campaign-registry', ['scope' => 'all', 'channel' => 'email'])->middleware('permission:gestionar-campanas')->name('postal-campaigns.email');
+    Route::view('/correo-electronico/pruebas', 'email-test')->name('email.test');
+    Route::view('/correo-electronico/bandeja', 'email-inbox')->name('email.inbox');
+    Route::view('/correo-electronico/personalizados', 'email-event-templates')->name('email.event-templates');
+    Route::get('/correo-electronico/borradores/{draft}/adjuntos/{index}', [EmailAttachmentController::class, 'showDraftImage'])->whereNumber('draft')->whereNumber('index')->name('email.drafts.attachments.show');
+    Route::get('/correo-electronico/{emailMessage}/adjuntos/{index}', [EmailAttachmentController::class, 'show'])->whereNumber('emailMessage')->whereNumber('index')->name('email.attachments.show');
+    Route::get('/correo-electronico/{emailMessage}/adjuntos/{index}/descargar', [EmailAttachmentController::class, 'download'])->whereNumber('emailMessage')->whereNumber('index')->name('email.attachments.download');
     Route::view('/promociones', 'promotions')->middleware('permission:gestionar-campanas')->name('promotions');
     Route::redirect('/campanas-postales/nacional/registro', '/campanas-postales')->middleware('permission:gestionar-campanas')->name('postal-campaigns.national.registry');
     Route::redirect('/campanas-postales/internacional/registro', '/campanas-postales')->middleware('permission:gestionar-campanas')->name('postal-campaigns.international.registry');

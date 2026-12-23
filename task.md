@@ -2,7 +2,7 @@
 
 ## 1. Objetivo
 
-Ampliar el CRM postal de la Agencia Boliviana de Correos (AGBC) para integrar datos de los sistemas SIOP y SITRA, administrar paquetes y eventos postales, crear campañas de mensajería por WhatsApp y probar conversaciones con IA local sin consumir conversaciones de Meta.
+Ampliar el CRM postal de la Agencia Boliviana de Correos (AGBC) para integrar datos de los sistemas SIOP y SITRA, administrar paquetes y eventos postales, crear campañas de mensajería por WhatsApp y probar conversaciones automatizadas sin consumir conversaciones de Meta.
 
 El desarrollo debe conservar el layout, la navegación, los temas visuales y la autenticación existentes.
 
@@ -10,9 +10,9 @@ El desarrollo debe conservar el layout, la navegación, los temas visuales y la 
 
 - Aplicación Laravel 12, PHP 8.2+, Blade, Vite y Livewire 4.
 - Layout autenticado compartido en `resources/views/layouts/crm.blade.php`; las rutas principales del CRM usan middleware `auth`.
-- Módulos disponibles: dashboard (`/dashboard`), chat de WhatsApp (`/chat`), chat automatizado de prueba (`/chat-automatizado`), tarifas (`/tarifas`), rastreo nacional/internacional, campañas postales, plantillas, respuestas automáticas, asistente y configuraciones.
+- Módulos disponibles: dashboard (`/dashboard`), chat de WhatsApp (`/chat`), chat automatizado de prueba (`/chat-automatizado`), tarifas (`/tarifas`), rastreo nacional/internacional, campañas postales, plantillas, respuestas automáticas y configuraciones.
 - Cotizaciones de EMS y Delivery Express consultan servicios de tarifas; el rastreo usa los registros postales locales sincronizados.
-- `OllamaService` alimenta el asistente y los flujos automáticos conversacionales; respuestas automáticas también conserva plantillas estáticas configurables.
+- Las respuestas de WhatsApp se generan mediante plantillas configurables y árboles deterministas de cotización y rastreo; no hay un servicio de IA generativa activo.
 - Los datos postales se normalizan en `postal_packages` y `postal_events`; `api_records` se mantiene para la integración genérica.
 - El chat registra mensajes entrantes y salientes, admite medios, modos por conversación, números de prueba y respuestas automáticas.
 - El procesamiento de la cola y la sincronización están definidos en `routes/console.php`; esto no confirma que el scheduler, credenciales externas o datos de producción estén disponibles en cada ambiente.
@@ -190,22 +190,20 @@ Permitir probar respuestas conversacionales sin enviar mensajes de prueba desde 
 ### 6.2 Funciones
 
 - `/chat-automatizado` permite conversar y cotizar EMS/Delivery Express, además de consultar guías presentes en los registros locales.
-- `/chat` muestra conversaciones de WhatsApp, permite responder y enviar adjuntos, y ofrece modos global, manual, IA y automático por contacto.
+- `/chat` muestra conversaciones de WhatsApp, permite responder y enviar adjuntos, y ofrece modos global, manual y automático por contacto.
 - El webhook procesa mensajes entrantes; el modo automático conserva contexto para completar flujos de cotización y rastreo.
 - El historial conversacional se guarda en `whatsapp_messages`; no existe actualmente un módulo separado con tablas `whatsapp_sandbox_conversations` y `whatsapp_sandbox_messages`.
 
-### 6.3 Contexto de IA
+### 6.3 Contexto conversacional
 
-El prompt de Ollama debe incluir únicamente los datos necesarios:
+Los árboles de decisión conservan los datos necesarios para continuar una conversación:
 
 - Número de guía.
-- Estado actual.
-- Destinatario.
-- Sucursal destino.
-- Último evento.
-- Mensaje del cliente.
+- Flujo y paso actual (cotización o rastreo).
+- Origen, destino, servicio y peso para cotizaciones.
+- Alcance y datos requeridos para rastreo.
 
-No enviar secretos, tokens ni datos innecesarios al modelo.
+Los mensajes que no estén en español no se traducen automáticamente; quedan para revisión manual.
 
 ## 7. Diseño de base de datos propuesto
 
@@ -308,7 +306,6 @@ GET  /mensajes-predeterminados/nacional
 GET  /mensajes-predeterminados/internacional
 GET  /respuestas-automaticas
 GET  /configuraciones
-POST /api/assistant/chat
 POST /configuraciones/sincronizar-ahora
 ```
 
@@ -369,7 +366,7 @@ Las rutas de Sandbox independiente, control API de campaña y acciones de pausa/
 
 ## 11. Próximas verificaciones y trabajo pendiente
 
-1. Verificar configuración y conectividad de SIOP, SITRA, CDS, tarifarios EMS/Delivery Express y Ollama por ambiente.
+1. Verificar configuración y conectividad de SIOP, SITRA, CDS y tarifarios EMS/Delivery Express por ambiente.
 2. Ejecutar `php artisan migrate:status` y aplicar migraciones pendientes con aprobación del responsable del ambiente.
 3. Confirmar en ejecución la cola, scheduler y bloqueo de los comandos programados.
 4. Completar pruebas de autorización y operaciones sensibles (sincronización y envío), si forman parte del alcance de producción.
@@ -392,7 +389,7 @@ Estos criterios son metas de producto; un criterio no queda verificado solo porq
 - Pausar, reanudar y cancelar funcionan sin duplicar envíos.
 - El modo prueba nunca llama a Meta.
 - El Sandbox permite conversar como cliente y agente.
-- Ollama genera respuestas usando el contexto del paquete.
+- Las reglas configuradas y los árboles de decisión responden a los flujos compatibles de cotización y rastreo; los mensajes no compatibles quedan sin respuesta automática.
 - Todas las nuevas vistas conservan sidebar, top bar y tema día/noche.
 - La aplicación sigue compilando con `npm run build`.
 - Las migraciones se ejecutan sin errores en PostgreSQL.
@@ -414,14 +411,14 @@ Estos criterios son metas de producto; un criterio no queda verificado solo porq
 - Las pruebas de operaciones cubren filtros/paginación de rastreo (14 por página), cambios de alcance, sincronización simulada y filtros/paginación de tarifas.
 - Las capacidades de pausa, reanudación y cancelación no deben suponerse; confirmar el código y pruebas antes de presentarlas como disponibles.
 
-### Chat, automatización e IA
+### Chat y automatización
 
-- `Chat` administra conversaciones, envíos manuales, adjuntos, perfil de contacto y modo por conversación (`global`, `manual`, `ai`, `automatic`).
+- `Chat` administra conversaciones, envíos manuales, adjuntos, perfil de contacto y modo por conversación (`global`, `manual`, `automatic`).
 - `WhatsAppAutoReplyService` coordina respuestas estáticas y flujos postales con historial; `AutomaticResponseMatcher` selecciona respuestas por frases activadoras.
-- Los flujos automáticos de cotización y rastreo derivan al agente conversacional para obtener tarifas/estados verificados y mantener contexto.
+- Los árboles de cotización y rastreo consultan tarifas/estados verificados y conservan el contexto entre mensajes.
 - `/chat-automatizado` ejecuta una conversación simulada de cotización y rastreo sin ser un Sandbox persistente separado.
 - Las respuestas automáticas incluyen administración de plantillas, filtros, paginación y activadores para cotizaciones y rastreo.
-- `OllamaService` integra el modelo local y las secciones de instrucciones almacenadas en `ai_prompt_sections`.
+- Los mensajes en idiomas no soportados por las reglas quedan para revisión manual; no se traducen ni generan respuestas con un modelo.
 
 ### Dashboard, configuración y auditoría
 
@@ -439,7 +436,7 @@ Estos criterios son metas de producto; un criterio no queda verificado solo porq
 
 ## 14. Pendientes y límites conocidos
 
-- Verificar en cada ambiente la conexión, credenciales, formato y disponibilidad de SIOP, SITRA, CDS, APIs tarifarias, Ollama y WhatsApp Cloud API.
+- Verificar en cada ambiente la conexión, credenciales, formato y disponibilidad de SIOP, SITRA, CDS, APIs tarifarias y WhatsApp Cloud API.
 - Confirmar qué migraciones están aplicadas en la base objetivo; la presencia de archivos de migración en el repositorio no implica que producción esté actualizada.
 - Verificar en ejecución los workers/colas y el scheduler; su definición en el código no demuestra que los procesos estén corriendo.
 - Confirmar y probar permisos para las operaciones sensibles de sincronización y envío.
@@ -460,7 +457,7 @@ Estos criterios son metas de producto; un criterio no queda verificado solo porq
 2. **Acortar el webhook con seguridad:** conservar la verificación de firma, registrar el mensaje entrante de forma durable y encolar su procesamiento antes de responder `200`. Mover descarga de medios y procesamiento lento fuera de la petición. Si no se pudo persistir o encolar, responder con error para que WhatsApp pueda reintentar; verificar idempotencia por ID del proveedor tanto en almacenamiento como en respuestas.
 3. **Mantener workers disponibles:** pendiente de despliegue. En producción, ejecutar workers persistentes bajo un supervisor/servicio administrado y reiniciarlos al desplegar. Definir concurrencia, memoria, timeout y política de reinicio con base en los tiempos medidos. El scheduler actualizado es solo una alternativa temporizada y no reemplaza workers persistentes.
 4. **Aislar y proteger el procesamiento:** ya se separaron las colas de respuestas entrantes y medios y se priorizan antes de `default`. La descarga de medios tiene reintentos limitados y backoff; falta monitorear los jobs agotados en `failed_jobs`. No reintentar automáticamente envíos de respuesta cuando el resultado del proveedor sea ambiguo, hasta implementar una garantía de idempotencia de salida. Mantener y probar el orden por conversación.
-5. **Controlar dependencias lentas:** fijar timeouts y límites de concurrencia para Ollama y APIs externas. Si una dependencia no responde, usar un fallback estático seguro cuando corresponda y conservar el error para diagnóstico, sin dejar bloqueado el webhook ni perder el mensaje.
+5. **Controlar dependencias lentas:** fijar timeouts y límites de concurrencia para las APIs externas. Si una dependencia no responde, conservar el error para diagnóstico, sin dejar bloqueado el webhook ni perder el mensaje.
 6. **Observar y probar antes de producción:** pendiente. Monitorear profundidad y antigüedad de cola, duración y fallos de jobs, tiempo del webhook, workers activos y disponibilidad de dependencias. Hacer una prueba de carga gradual que simule el pico acordado y una ráfaga superior, comprobando que no se pierdan ni dupliquen mensajes, que la cola vuelva a vaciarse y que se cumplan los objetivos acordados. Definir alertas y responsables de atención.
 
 **Criterio para darlo por listo:** documentar el pico objetivo, resultados de la prueba, configuración de workers y alertas. No afirmar capacidad ni disponibilidad garantizada hasta verificarlo en el ambiente objetivo. Confirmar con negocio si el retraso actual de un minuto antes de procesar respuestas automáticas es intencional; no reducirlo sin validar límites, orden y experiencia de respuesta.

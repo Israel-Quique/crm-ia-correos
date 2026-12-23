@@ -70,7 +70,7 @@ class Chat extends Component
     public function setConversationMode(string $mode): void
     {
         $this->ensureCanRespond();
-        abort_unless(in_array($mode, ['global', 'manual', 'ai', 'automatic'], true), 422);
+        abort_unless(in_array($mode, ['global', 'manual', 'automatic'], true), 422);
         if (! $this->selectedPhone) return;
 
         WhatsAppConversationSetting::updateOrCreate(

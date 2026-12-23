@@ -1,5 +1,6 @@
 import './bootstrap';
 import '../css/sidebar-professional.css';
+import './postal-tracking-map';
 
 document.querySelectorAll('.sidebar-nav .nav-group').forEach((group) => {
     group.addEventListener('toggle', () => {
@@ -761,33 +762,6 @@ body.night-mode .app-shell .topbar .profile{border-color:#334766}
 
 }
 
-if (document.querySelector('.dashboard-grid') && localStorage.getItem('crm-aiMode') !== 'false') {
-    const assistant = document.createElement('button');
-    assistant.textContent = '  Asistente IA';
-    assistant.className = 'primary-btn';
-    assistant.style.cssText = 'position:fixed;right:22px;bottom:22px;z-index:20';
-    document.body.appendChild(assistant);
-    const panel = document.createElement('section');
-    panel.innerHTML = `<div class="ai-head"><strong>Asistente IA</strong><button type="button" class="ai-close">×</button></div><div class="ai-messages"><div class="ai-bubble">Hola, soy el asistente de Conversa OS. Puedo ayudarte con clientes, oportunidades, contactos y actividades del CRM.</div></div><form class="ai-form"><input placeholder="Escribe tu consulta aquí..." autocomplete="off"><button>➤</button></form>`;
-    panel.className = 'ai-panel';
-    document.body.appendChild(panel);
-    const style = document.createElement('style');
-    style.textContent = `.ai-panel{display:none;position:fixed;right:22px;bottom:78px;width:360px;height:480px;background:#fffdf5;border:1px solid #e8c76a;border-radius:18px;box-shadow:0 18px 45px #17203338;z-index:30;overflow:hidden}.ai-head{height:64px;background:linear-gradient(135deg,#ffcb05,#f59e0b);display:flex;align-items:center;justify-content:space-between;padding:0 18px;color:#111820;font-size:17px}.ai-close{border:1px solid #9a6b00;background:#ffffff30;border-radius:8px;font-size:22px;width:30px;height:30px;cursor:pointer}.ai-messages{height:350px;padding:18px;overflow:auto;background:#fffdf5}.ai-bubble{background:#fff;border:1px solid #ecd28d;border-radius:4px 16px 16px 16px;padding:14px;color:#5f5a52;line-height:1.5;font-size:13px}.ai-form{display:flex;gap:8px;padding:12px;background:#fff;border-top:1px solid #ecd28d}.ai-form input{flex:1;border:2px solid #f59e0b;border-radius:12px;padding:11px;outline:none}.ai-form button{width:42px;border:0;border-radius:10px;background:#1e4c9b;color:#fff;font-size:19px;cursor:pointer}@media(max-width:600px){.ai-panel{right:12px;left:12px;bottom:78px;width:auto}}`;
-    document.head.appendChild(style);
-    const messages = panel.querySelector('.ai-messages');
-    const form = panel.querySelector('.ai-form');
-    assistant.addEventListener('click', () => { panel.style.display = panel.style.display === 'flex' ? 'none' : 'flex'; panel.style.flexDirection = 'column'; if (panel.style.display === 'flex') panel.querySelector('input').focus(); });
-    panel.querySelector('.ai-close').addEventListener('click', () => panel.style.display = 'none');
-    form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const input = form.querySelector('input'); const question = input.value.trim(); if (!question) return;
-        messages.insertAdjacentHTML('beforeend', `<div class="ai-bubble" style="margin:12px 0 12px auto;background:#fff1bd;border-radius:16px 4px 16px 16px">${question.replace(/</g, '&lt;')}</div>`);
-        input.value = ''; messages.scrollTop = messages.scrollHeight;
-        const thinking = document.createElement('div'); thinking.className = 'ai-bubble'; thinking.textContent = 'Preparando respuesta...'; messages.appendChild(thinking);
-        try { const token = document.querySelector('meta[name="csrf-token"]')?.content || ''; const response = await fetch('/api/assistant/chat', {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':token},body:JSON.stringify({message:question})}); const data = await response.json(); thinking.textContent = data.reply || data.message || 'No hubo respuesta.'; } catch { thinking.textContent = 'No se pudo completar la consulta.'; }
-        messages.scrollTop = messages.scrollHeight;
-    });
-}
 // Notificación de mensajes entrantes: el webhook debe disparar este evento con
 // {name, message, image}: window.dispatchEvent(new CustomEvent('crm:incoming-message', {detail: data}));
 (function messageNotifications() {

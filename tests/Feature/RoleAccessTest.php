@@ -29,7 +29,9 @@ class RoleAccessTest extends TestCase
             ->assertOk();
 
         $this->get(route('settings'))->assertOk();
-        $this->get(route('postal-campaigns'))->assertOk();
+        $this->get(route('postal-campaigns'))
+            ->assertRedirect(route('postal-campaigns.whatsapp'));
+        $this->get(route('postal-campaigns.whatsapp'))->assertOk();
         $this->get(route('tracking.national'))->assertOk();
     }
 

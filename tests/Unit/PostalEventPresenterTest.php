@@ -34,6 +34,14 @@ class PostalEventPresenterTest extends TestCase
             $presenter->category('nacional', '4409', 'Asignado a CARTERO por Ana de prueba.'),
         );
         $this->assertSame(
+            'Cartero',
+            $presenter->category('nacional', '4477', 'Paquete en camino para entrega física. Asignado a CARTERO.'),
+        );
+        $this->assertSame(
+            'El paquete fue asignado a un cartero para intentar la entrega.',
+            $presenter->describe('nacional', '4477', 'Asignado a CARTERO por Ana de prueba.'),
+        );
+        $this->assertSame(
             'Recibido Destino',
             $presenter->category('nacional', '312', 'Paquete recibido en oficina de entrega'),
         );
@@ -147,6 +155,31 @@ class PostalEventPresenterTest extends TestCase
 
         $this->assertSame('Recibido Destino', $presenter->currentCategory($package));
         $this->assertSame('Recibido Destino', $presenter->categoryForEvent($package, $package->events->last()));
+    }
+
+    public function test_future_events_do_not_override_the_latest_valid_event(): void
+    {
+        $presenter = new PostalEventPresenter;
+        $package = new PostalPackage([
+            'scope' => 'nacional',
+            'current_event' => 'Paquete entregado exitosamente.',
+            'updated_at_api' => now()->addYear(),
+        ]);
+        $package->setRelation('events', collect([
+            new PostalEvent([
+                'source_event' => '295',
+                'event_name' => 'Paquete recibido del cliente.',
+                'event_at' => now()->subDay(),
+            ]),
+            new PostalEvent([
+                'source_event' => '316',
+                'event_name' => 'Paquete entregado exitosamente.',
+                'event_at' => now()->addYear(),
+            ]),
+        ]));
+
+        $this->assertSame('Recibido Origen', $presenter->currentCategory($package));
+        $this->assertSame('Correos recibió el paquete.', $presenter->currentStatus($package));
     }
 
     public function test_customs_classification_is_available_only_for_international_events(): void

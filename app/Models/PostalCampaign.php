@@ -4,7 +4,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-
 class PostalCampaign extends Model
 {
     use SoftDeletes;
@@ -12,6 +11,8 @@ class PostalCampaign extends Model
     protected $fillable = [
         'user_id',
         'name',
+        'email_subject',
+        'channel',
         'campaign_type',
         'filters',
         'events',

@@ -15,6 +15,10 @@
         "vite": "^7.0.7"
     },
     "dependencies": {
-        "alpinejs": "^3.17.5"
+        "alpinejs": "^3.17.5",
+        "i18n-iso-countries": "^7.14.0",
+        "leaflet": "^1.9.4",
+        "topojson-client": "^3.1.0",
+        "world-atlas": "^2.0.2"
     }
 }
