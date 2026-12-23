@@ -54,7 +54,7 @@ class PostalCampaignClassificationTest extends TestCase
             $manager->classifyPackage($this->packageWithEvent('other', 'Disponible para entrega en oficina')),
         );
         $this->assertSame(
-            'Ventanilla para recojo',
+            'Recibido Destino',
             $manager->classifyPackage($this->packageWithEvent('other', 'Recibido en destino')),
         );
         $this->assertSame(
@@ -105,6 +105,19 @@ class PostalCampaignClassificationTest extends TestCase
         );
     }
 
+    public function test_national_campaign_uses_the_configured_event_code_categories(): void
+    {
+        $manager = new PostalCampaignManager;
+        $manager->scope = 'nacional';
+
+        $this->assertSame('Recibido Origen', $manager->classifyPackage($this->packageWithEvent('2238', 'Delivery Express recibido en ventanilla EMS')));
+        $this->assertSame('Recibido Destino', $manager->classifyPackage($this->packageWithEvent('4468', 'Se genero el codigo hijo')));
+        $this->assertSame('Ventanilla para recojo', $manager->classifyPackage($this->packageWithEvent('4478', 'Intento de entrega registrado a ventanilla')));
+        $this->assertSame('Cartero', $manager->classifyPackage($this->packageWithEvent('4407', 'Cambio de cartero asignado')));
+        $this->assertSame('Cancelado', $manager->classifyPackage($this->packageWithEvent('4473', 'Devuelto a almacen destino')));
+        $this->assertSame('Sin clasificación confiable', $manager->classifyPackage($this->packageWithEvent('4408', 'Cartero quitado')));
+    }
+
     private function packageWithEvent(string $code, string $eventName): PostalPackage
     {
         $package = new PostalPackage(['current_event' => $eventName]);
@@ -112,6 +125,7 @@ class PostalCampaignClassificationTest extends TestCase
             new PostalEvent([
                 'source_event' => $code,
                 'event_name' => $eventName,
+                'event_at' => now(),
             ]),
         ]));
 

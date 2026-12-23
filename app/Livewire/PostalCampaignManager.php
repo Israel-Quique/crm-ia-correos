@@ -9,6 +9,7 @@ use App\Models\PostalCampaignTemplate;
 use App\Services\WhatsAppTestNumberRegistry;
 use App\Services\PostalApiSyncService;
 use App\Services\PostalEventPresenter;
+use App\Services\PostalCampaignCategoryVisibility;
 use App\Services\EmailHtmlSanitizer;
 use App\Services\EmailEventEmailRenderer;
 use Livewire\Component;
@@ -739,16 +740,7 @@ class PostalCampaignManager extends Component
         $items = $this->departmentFilteredPackages();
         if ($this->selectedEvents) {
             $items = $items->filter(function (PostalPackage $package): bool {
-                $classification = $this->classifyPackage($package);
-                if ($this->modalMode && $this->scope === 'internacional') {
-                    $classification = match ($classification) {
-                        'Ventanilla para recojo' => 'Ventanilla',
-                        'Cartero' => 'Cartero',
-                        default => 'Otros',
-                    };
-                }
-
-                return in_array($classification, $this->selectedEvents, true);
+                return in_array($this->classifyPackage($package), $this->selectedEvents, true);
             });
         }
 
@@ -799,28 +791,7 @@ class PostalCampaignManager extends Component
             return $this->eventSummaryCache;
         }
 
-        if ($this->modalMode && $this->scope === 'internacional') {
-            $ventanilla = 0;
-            $cartero = 0;
-            $other = 0;
-            foreach ($this->departmentFilteredPackages() as $package) {
-                match ($this->classifyPackage($package)) {
-                    'Ventanilla para recojo' => $ventanilla++,
-                    'Cartero' => $cartero++,
-                    default => $other++,
-                };
-            }
-
-            return $this->eventSummaryCache = [
-                'Ventanilla' => $ventanilla,
-                'Cartero' => $cartero,
-                'Otros' => $other,
-            ];
-        }
-
-        $labels = $this->scope === 'internacional'
-            ? ['Llegada a Bolivia', 'Salida de Bolivia', 'Aduana', 'Distribución nacional', 'Última milla', 'Cartero', 'Ventanilla para recojo', 'Entregado', 'Importación detenida', 'Sin evento', 'Otros']
-            : ['Recibido Origen', 'En Camino', 'Cartero', 'Ventanilla para recojo', 'Entregado', 'Sin evento', 'Otros'];
+        $labels = app(PostalCampaignCategoryVisibility::class)->categoriesForScope($this->scope);
         $summary = array_fill_keys($labels, 0);
 
         // Reutilizar la colección que también usa el filtro evita ejecutar una
@@ -832,6 +803,13 @@ class PostalCampaignManager extends Component
 
         return $this->eventSummaryCache = $summary;
     }
+
+    public function getVisibleEventCategoriesProperty(): array
+    {
+        return app(PostalCampaignCategoryVisibility::class)
+            ->visibleCategories($this->scope, $this->channel);
+    }
+
     public function eventFilterLabel(string $event): string
     {
         return [
@@ -887,6 +865,21 @@ class PostalCampaignManager extends Component
         $statusText = trim($currentText.' '.$latestText);
         $code = (string) ($latest?->source_event ?? '');
 
+        if ($this->scope === 'nacional' && $latest) {
+            $presenter = app(PostalEventPresenter::class);
+            $knownCodes = array_map('strval', $presenter->knownEventCodes('nacional'));
+            if (in_array(trim($code), $knownCodes, true)) {
+                $category = $presenter->category($this->scope, $latest->source_event, $latest->event_name);
+
+                return match ($category) {
+                    'Ventanilla' => 'Ventanilla para recojo',
+                    'Sin clasificación confiable' => 'Sin clasificación confiable',
+                    null => 'Sin evento',
+                    default => $category,
+                };
+            }
+        }
+
         $pickupEventCodes = app(PostalEventPresenter::class)->ventanillaEventCodes($this->scope);
         if ($this->isPickupReady($statusText) || in_array($code, $pickupEventCodes, true)) {
             return 'Ventanilla para recojo';
@@ -941,12 +934,14 @@ class PostalCampaignManager extends Component
             if (str_contains($value, 'cartero')) return 'Cartero';
             if (str_contains($value, 'entreg')) return 'Entregado';
             if (str_contains($value, 'despach') || str_contains($value, 'en camino') || str_contains($value, 'transit')) return 'En Camino';
-            if (str_contains($value, 'destino')) return 'Ventanilla para recojo';
+            if (str_contains($value, 'destino')) return 'Recibido Destino';
             if (str_contains($value, 'origen') || str_contains($value, 'recibid')) return 'Recibido Origen';
             if (str_contains($value, 'cancel')) return 'Cancelado';
         }
 
-        return $event !== '' ? $event : 'Sin evento';
+        return $event !== '' && ! app(PostalEventPresenter::class)->isEmptyStatus($event)
+            ? ($this->scope === 'nacional' ? 'Sin clasificación confiable' : $event)
+            : 'Sin evento';
     }
     public function getTotalFilteredProperty(): int{return $this->modalMode ? $this->filteredPackageCollection()->count() : min($this->limit,$this->filteredPackageCollection()->count());}public function getVisibleProperty(): int{return$this->packages->count();}
     public function prepareCampaign(): void
@@ -1009,7 +1004,7 @@ class PostalCampaignManager extends Component
             foreach ($packages as $package) {
                 $category = $eventPresenter->currentCategory($package);
                 if ($category === null || ! $emailTemplates->has($category)) {
-                    $missingCategories[] = $category ?? 'Sin movimientos o sin clasificación confiable';
+                    $missingCategories[] = $category ?? 'Sin clasificación confiable';
                     continue;
                 }
 

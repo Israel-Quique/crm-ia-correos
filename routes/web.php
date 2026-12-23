@@ -176,6 +176,52 @@ Route::middleware('local.admin')->group(function () {
 
         return response()->json(['saved' => true]);
     })->name('settings.preferences');
+    Route::post('/configuraciones/campanas/categorias', function (\App\Services\PostalCampaignCategoryVisibility $preferences) {
+        $categories = request()->input('categories', []);
+        if (is_array($categories)) {
+            foreach (\App\Services\PostalCampaignCategoryVisibility::CHANNELS as $channel) {
+                if (! array_key_exists($channel, $categories)) {
+                    $categories[$channel] = [];
+                }
+                if (! is_array($categories[$channel])) {
+                    continue;
+                }
+                foreach (\App\Services\PostalCampaignCategoryVisibility::SCOPES as $scope) {
+                    if (! array_key_exists($scope, $categories[$channel])) {
+                        $categories[$channel][$scope] = [];
+                    }
+                }
+            }
+            request()->merge(['categories' => $categories]);
+        }
+
+        $rules = [
+            'categories' => ['required', 'array:whatsapp,sms,email'],
+        ];
+        foreach (\App\Services\PostalCampaignCategoryVisibility::CHANNELS as $channel) {
+            $rules["categories.{$channel}"] = ['required', 'array:nacional,internacional'];
+            foreach (\App\Services\PostalCampaignCategoryVisibility::SCOPES as $scope) {
+                $rules["categories.{$channel}.{$scope}"] = ['present', 'array'];
+                $rules["categories.{$channel}.{$scope}.*"] = [
+                    'string',
+                    \Illuminate\Validation\Rule::in($preferences->categoriesForScope($scope)),
+                ];
+            }
+        }
+        $validated = request()->validate($rules);
+        $preferences->save($validated['categories']);
+
+        \App\Models\AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'Configuración modificada',
+            'category' => 'configuracion',
+            'description' => 'Se modificaron las categorías visibles de campañas postales.',
+            'metadata' => ['setting' => 'postal_campaign_visible_categories'],
+            'ip_address' => request()->ip(),
+        ]);
+
+        return back()->with('campaignCategoriesSaved', 'Categorías de campañas guardadas.');
+    })->name('settings.campaign-categories');
     Route::post('/configuraciones/sincronizacion', function () { DB::table('app_settings')->updateOrInsert(['key'=>'postal_sync_enabled'], ['value'=>request()->boolean('enabled') ? '1' : '0', 'updated_at'=>now()]); return back()->with('syncSettingSaved', 'Estado de sincronización actualizado.'); })->name('settings.sync');
     Route::post('/configuraciones/sincronizar-ahora', function (\App\Services\PostalApiSyncService $sync) { $data = request()->validate(['scope' => ['required', 'in:nacional,internacional'], 'from' => ['required', 'date'], 'to' => ['required', 'date', 'after_or_equal:from'], 'force' => ['sometimes', 'boolean']]); try { $result = $sync->sync($data['scope'], 1, $data['from'], $data['to'], $data['force'] ?? false); if ($result['skipped'] ?? false) return back()->with('syncNowMessage', 'Ya hay datos locales para todos los días del rango; no se consultó nuevamente la API. Activa “Forzar actualización” si necesitas volver a consultar.'); return back()->with('syncNowMessage', 'Sincronización '.($data['scope'] === 'nacional' ? 'nacional' : 'internacional').' completada: '.($result['received'] ?? 0).' paquetes recibidos.'); } catch (\Throwable $e) { report($e); return back()->with('syncNowError', 'No se pudo sincronizar: '.$e->getMessage()); } })->name('settings.sync-now');
     Route::view('/pruebas', 'tests')->name('tests');

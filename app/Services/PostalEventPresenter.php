@@ -32,7 +32,7 @@ class PostalEventPresenter
 
     private const CATEGORY_INTERNATIONAL_IMPORT_STOPPED = 'Importación detenida';
 
-    private const CATEGORY_UNCLASSIFIED = 'Sin movimientos o sin clasificación confiable';
+    private const CATEGORY_UNCLASSIFIED = 'Sin clasificación confiable';
 
     private const CATEGORY_PICKUP = 'Ventanilla';
 
@@ -61,11 +61,11 @@ class PostalEventPresenter
     private const EVENT_CATEGORIES = [
         'nacional' => [
             '168' => self::CATEGORY_NATIONAL_TRANSIT,
-            '172' => self::CATEGORY_UNCLASSIFIED,
-            '173' => self::CATEGORY_UNCLASSIFIED,
+            '172' => self::CATEGORY_NATIONAL_DESTINATION,
+            '173' => self::CATEGORY_NATIONAL_DESTINATION,
             '183' => self::CATEGORY_NATIONAL_DESTINATION,
             '2103' => self::CATEGORY_NATIONAL_DESTINATION,
-            '2238' => self::CATEGORY_UNCLASSIFIED,
+            '2238' => self::CATEGORY_NATIONAL_ORIGIN,
             '2239' => self::CATEGORY_NATIONAL_TRANSIT,
             '2240' => self::CATEGORY_NATIONAL_TRANSIT,
             '2241' => self::CATEGORY_NATIONAL_TRANSIT,
@@ -75,7 +75,7 @@ class PostalEventPresenter
             '296' => self::CATEGORY_NATIONAL_TRANSIT,
             '297' => self::CATEGORY_NATIONAL_ORIGIN,
             '310' => self::CATEGORY_NATIONAL_DESTINATION,
-            '312' => self::CATEGORY_NATIONAL_DESTINATION,
+            '312' => self::CATEGORY_PICKUP,
             '315' => self::CATEGORY_NATIONAL_COURIER,
             '316' => self::CATEGORY_NATIONAL_DELIVERED,
             '318' => self::CATEGORY_NATIONAL_ORIGIN,
@@ -83,24 +83,24 @@ class PostalEventPresenter
             '4400' => self::CATEGORY_NATIONAL_TRANSIT,
             '4401' => self::CATEGORY_NATIONAL_TRANSIT,
             '4402' => self::CATEGORY_NATIONAL_CANCELLED,
-            '4403' => self::CATEGORY_UNCLASSIFIED,
+            '4403' => self::CATEGORY_NATIONAL_DESTINATION,
             '4404' => self::CATEGORY_NATIONAL_CANCELLED,
             '4405' => self::CATEGORY_NATIONAL_CANCELLED,
-            '4407' => self::CATEGORY_UNCLASSIFIED,
+            '4407' => self::CATEGORY_NATIONAL_COURIER,
             '4408' => self::CATEGORY_UNCLASSIFIED,
             '4409' => self::CATEGORY_NATIONAL_COURIER,
             '4477' => self::CATEGORY_NATIONAL_COURIER,
             '4410' => self::CATEGORY_NATIONAL_DESTINATION,
-            '4468' => self::CATEGORY_UNCLASSIFIED,
-            '4469' => self::CATEGORY_UNCLASSIFIED,
+            '4468' => self::CATEGORY_NATIONAL_DESTINATION,
+            '4469' => self::CATEGORY_NATIONAL_DESTINATION,
             '4470' => self::CATEGORY_NATIONAL_CANCELLED,
-            '4471' => self::CATEGORY_UNCLASSIFIED,
+            '4471' => self::CATEGORY_NATIONAL_DESTINATION,
             '4472' => self::CATEGORY_NATIONAL_CANCELLED,
             '4473' => self::CATEGORY_NATIONAL_CANCELLED,
-            '4475' => self::CATEGORY_UNCLASSIFIED,
-            '4476' => self::CATEGORY_UNCLASSIFIED,
-            '4478' => self::CATEGORY_UNCLASSIFIED,
-            '4479' => self::CATEGORY_UNCLASSIFIED,
+            '4475' => self::CATEGORY_NATIONAL_COURIER,
+            '4476' => self::CATEGORY_NATIONAL_DESTINATION,
+            '4478' => self::CATEGORY_PICKUP,
+            '4479' => self::CATEGORY_NATIONAL_COURIER,
             '4481' => self::CATEGORY_NATIONAL_CANCELLED,
         ],
         'internacional' => [
@@ -144,12 +144,11 @@ class PostalEventPresenter
         ],
     ];
 
-    private const NATIONAL_TRANSIT_EVENT_CODES = ['168', '2239', '2240', '2241', '240', '296', '4400', '4401'];
-
     private const CATEGORY_DESCRIPTIONS = [
         self::CATEGORY_NATIONAL_ORIGIN => 'El paquete fue recibido en la oficina de origen y continuará su despacho.',
         self::CATEGORY_NATIONAL_TRANSIT => 'El paquete sigue en tránsito entre sucursales o centros de distribución.',
         self::CATEGORY_NATIONAL_DESTINATION => 'El paquete llegó a la oficina o destino para entrega o recojo, según el evento.',
+        self::CATEGORY_PICKUP => 'El paquete llegó a una oficina de entrega o ventanilla; la disponibilidad para recojo depende del detalle del evento.',
         self::CATEGORY_NATIONAL_COURIER => 'El paquete fue asignado a reparto o hubo un intento de entrega.',
         self::CATEGORY_NATIONAL_DELIVERED => 'El sistema registra que el paquete fue entregado.',
         self::CATEGORY_NATIONAL_CANCELLED => 'El paquete fue cancelado o devuelto, según el registro.',
@@ -174,7 +173,7 @@ class PostalEventPresenter
             '296' => 'El paquete sigue en tránsito entre sucursales o centros de distribución.',
             '297' => 'El paquete fue recibido en la oficina de origen y continuará su despacho.',
             '310' => 'El paquete llegó a la oficina o regional de destino.',
-            '312' => 'Tu paquete ya llegó a la oficina de entrega o destino y está listo para entregar o recoger, según indique el sistema.',
+            '312' => 'El paquete llegó a una oficina de entrega o ventanilla; la disponibilidad para recojo depende del detalle del evento.',
             '315' => 'Se intentó entregar el paquete, pero no se pudo completar la entrega.',
             '316' => 'El sistema marca el paquete como entregado.',
             '318' => 'El paquete fue registrado en la oficina donde se dejó y continuará su despacho.',
@@ -226,12 +225,6 @@ class PostalEventPresenter
     {
         $event = $this->latestEvent($package);
         if ($event && $this->hasEventCode($event->source_event)) {
-            if ($package->scope === 'nacional' && trim((string) $event->source_event) === '297') {
-                $category = $this->currentCategory($package) ?? self::CATEGORY_UNCLASSIFIED;
-
-                return self::CATEGORY_DESCRIPTIONS[$category];
-            }
-
             return $this->describe($package->scope, $event->source_event, $event->event_name);
         }
 
@@ -282,9 +275,7 @@ class PostalEventPresenter
     {
         return array_keys(array_filter(
             self::EVENT_CATEGORIES[$scope] ?? [],
-            fn (string $eventCategory, string $code): bool => $eventCategory === $category
-                && ! ($scope === 'nacional' && $code === '297'),
-            ARRAY_FILTER_USE_BOTH,
+            fn (string $eventCategory): bool => $eventCategory === $category,
         ));
     }
 
@@ -296,7 +287,7 @@ class PostalEventPresenter
     public function ventanillaEventCodes(string $scope): array
     {
         return match ($scope) {
-            'nacional' => ['312'],
+            'nacional' => ['312', '4478'],
             'internacional' => ['32'],
             default => [],
         };
@@ -309,27 +300,13 @@ class PostalEventPresenter
 
     public function categoryForEvent(PostalPackage $package, PostalEvent $event): string
     {
-        $category = $this->category($package->scope, $event->source_event, $event->event_name);
-        if (
-            $package->scope === 'nacional'
-            && trim((string) $event->source_event) === '297'
-            && $category === self::CATEGORY_NATIONAL_ORIGIN
-            && $this->hasPriorNationalTransit($package, $event)
-        ) {
-            return self::CATEGORY_NATIONAL_DESTINATION;
-        }
-
-        return $category;
+        return $this->category($package->scope, $event->source_event, $event->event_name);
     }
 
     public function category(string $scope, ?string $sourceEvent, ?string $description): string
     {
         $code = trim((string) $sourceEvent);
         if ($this->hasEventCode($code)) {
-            if ($scope === 'nacional' && $code === '297') {
-                return $this->national297Category($description);
-            }
-
             return self::EVENT_CATEGORIES[$scope][$code] ?? self::CATEGORY_UNCLASSIFIED;
         }
 
@@ -340,14 +317,6 @@ class PostalEventPresenter
     {
         $code = trim((string) $sourceEvent);
         if ($this->hasEventCode($code)) {
-            if ($scope === 'nacional' && $code === '297') {
-                $category = $this->national297Category($description);
-
-                return $category === self::CATEGORY_NATIONAL_ORIGIN
-                    ? (self::LABELS[$scope][$code] ?? self::CATEGORY_DESCRIPTIONS[$category])
-                    : self::CATEGORY_DESCRIPTIONS[$category];
-            }
-
             $category = self::EVENT_CATEGORIES[$scope][$code] ?? self::CATEGORY_UNCLASSIFIED;
             if ($category === self::CATEGORY_UNCLASSIFIED) {
                 $description = trim((string) $description);
@@ -393,13 +362,13 @@ class PostalEventPresenter
             || (str_contains($normalized, 'fallid') && str_contains($normalized, 'entreg'))
             || str_contains($normalized, 'delivery failed')
         );
-        $destinationOffice = str_contains($normalized, 'oficina de destino')
-            || str_contains($normalized, 'oficina de entrega')
+        $pickup = str_contains($normalized, 'oficina de entrega')
             || str_contains($normalized, 'delivery office')
             || str_contains($normalized, 'ventanilla')
             || str_contains($normalized, 'recojo')
             || str_contains($normalized, 'retiro')
             || str_contains($normalized, 'pickup');
+        $destinationOffice = str_contains($normalized, 'oficina de destino');
         $courier = str_contains($normalized, 'cartero')
             || str_contains($normalized, 'en reparto')
             || str_contains($normalized, 'entrega fisica')
@@ -414,6 +383,9 @@ class PostalEventPresenter
             }
             if ($failedDelivery || $courier) {
                 return self::CATEGORY_NATIONAL_COURIER;
+            }
+            if ($pickup) {
+                return self::CATEGORY_PICKUP;
             }
             if ($destinationOffice || str_contains($normalized, 'destino')) {
                 return self::CATEGORY_NATIONAL_DESTINATION;
@@ -442,7 +414,7 @@ class PostalEventPresenter
         ) {
             return self::CATEGORY_INTERNATIONAL_CUSTOMS;
         }
-        if ($failedDelivery || $destinationOffice || $courier) {
+        if ($failedDelivery || $destinationOffice || $pickup || $courier) {
             return self::CATEGORY_INTERNATIONAL_LAST_MILE;
         }
         if (str_contains($normalized, 'distribucion') || str_contains($normalized, 'transito') || str_contains($normalized, 'transit') || str_contains($normalized, 'en camino')) {
@@ -453,49 +425,6 @@ class PostalEventPresenter
         }
 
         return self::CATEGORY_UNCLASSIFIED;
-    }
-
-    private function national297Category(?string $description): string
-    {
-        $normalized = Str::ascii(mb_strtolower(trim((string) $description)));
-        $normalized = preg_replace('/\s+/', ' ', $normalized) ?? $normalized;
-
-        if (
-            str_contains($normalized, 'destino')
-            || str_contains($normalized, 'oficina de entrega')
-            || str_contains($normalized, 'ventanilla')
-            || str_contains($normalized, 'recojo')
-            || str_contains($normalized, 'retiro')
-        ) {
-            return self::CATEGORY_NATIONAL_DESTINATION;
-        }
-        if (str_contains($normalized, 'transito') || str_contains($normalized, 'transit') || str_contains($normalized, 'en camino')) {
-            return self::CATEGORY_NATIONAL_TRANSIT;
-        }
-
-        return self::CATEGORY_NATIONAL_ORIGIN;
-    }
-
-    private function hasPriorNationalTransit(PostalPackage $package, PostalEvent $latestEvent): bool
-    {
-        if ($package->relationLoaded('events')) {
-            return $package->events->contains(function (PostalEvent $event) use ($latestEvent): bool {
-                if (! in_array(trim((string) $event->source_event), self::NATIONAL_TRANSIT_EVENT_CODES, true)) {
-                    return false;
-                }
-
-                $eventTimestamp = $event->event_at?->getTimestamp() ?? PHP_INT_MIN;
-                $latestTimestamp = $latestEvent->event_at?->getTimestamp() ?? PHP_INT_MIN;
-
-                return $eventTimestamp < $latestTimestamp
-                    || ($eventTimestamp === $latestTimestamp && ($event->id ?? 0) < ($latestEvent->id ?? 0));
-            });
-        }
-
-        return PostalEvent::query()
-            ->where('postal_package_id', $package->id)
-            ->whereIn('source_event', self::NATIONAL_TRANSIT_EVENT_CODES)
-            ->exists();
     }
 
     private function latestEvent(PostalPackage $package): ?PostalEvent

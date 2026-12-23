@@ -90,7 +90,7 @@ class PostalTrackingManager extends Component
         }
 
         if ($eventFilter === '__sin_evento__') {
-            $this->applyCategoryFilter($query, 'Sin movimientos o sin clasificación confiable');
+            $this->applyCategoryFilter($query, 'Sin clasificación confiable');
         } elseif (str_starts_with($eventFilter, 'category:')) {
             $this->applyCategoryFilter($query, rawurldecode(substr($eventFilter, strlen('category:'))));
         } elseif ($eventFilter !== '') {
@@ -137,8 +137,8 @@ class PostalTrackingManager extends Component
     private function hiddenEventCategories(): array
     {
         return $this->scope === 'nacional'
-            ? ['Cancelado', 'Sin movimientos o sin clasificación confiable']
-            : ['Importación detenida', 'Sin movimientos o sin clasificación confiable'];
+            ? ['Cancelado', 'Sin clasificación confiable']
+            : ['Importación detenida', 'Sin clasificación confiable'];
     }
 
     private function applyCategoryFilter(Builder $query, string $category): void
@@ -178,8 +178,6 @@ class PostalTrackingManager extends Component
         }
 
         $eventCodes = $presenter->categoryCodes($this->scope, $category);
-        $hasNational297 = $this->scope === 'nacional'
-            && in_array($category, ['Recibido Origen', 'En Camino', 'Recibido Destino'], true);
         $currentStatuses = PostalPackage::query()
             ->where('scope', $this->scope)
             ->where('source', $source)
@@ -214,15 +212,15 @@ class PostalTrackingManager extends Component
             ->unique()
             ->values()
             ->all();
-        $unclassified = $category === 'Sin movimientos o sin clasificación confiable';
+        $unclassified = $category === 'Sin clasificación confiable';
 
-        if ($eventCodes === [] && $currentStatuses === [] && $uncodedEventNames === [] && ! $unclassified && ! $hasNational297) {
+        if ($eventCodes === [] && $currentStatuses === [] && $uncodedEventNames === [] && ! $unclassified) {
             $query->whereRaw('1 = 0');
 
             return;
         }
 
-        $query->where(function (Builder $matching) use ($category, $eventCodes, $knownCodes, $currentStatuses, $uncodedEventNames, $unclassified, $hasNational297): void {
+        $query->where(function (Builder $matching) use ($eventCodes, $knownCodes, $currentStatuses, $uncodedEventNames, $unclassified): void {
             if ($currentStatuses !== []) {
                 $matching->where(function (Builder $status) use ($currentStatuses): void {
                     $status->whereIn('current_event', $currentStatuses)
@@ -235,46 +233,6 @@ class PostalTrackingManager extends Component
             }
             if ($eventCodes !== []) {
                 $matching->orWhereHas('latestEvent', fn (Builder $event) => $event->whereIn('source_event', $eventCodes));
-            }
-            if ($hasNational297) {
-                $matching->orWhereHas('latestEvent', function (Builder $events) use ($category): void {
-                    $events->where('source_event', '297')
-                        ->where(function ($classification) use ($category): void {
-                            $transitText = fn ($text) => $text
-                                ->whereLike('event_name', '%tránsito%')
-                                ->orWhereLike('event_name', '%transito%')
-                                ->orWhereLike('event_name', '%en camino%');
-                            $destinationText = fn ($text) => $text
-                                ->whereLike('event_name', '%destino%')
-                                ->orWhereLike('event_name', '%oficina de entrega%')
-                                ->orWhereLike('event_name', '%ventanilla%')
-                                ->orWhereLike('event_name', '%recojo%')
-                                ->orWhereLike('event_name', '%retiro%');
-                            $priorTransit = fn ($query) => $query
-                                ->selectRaw('1')
-                                ->from('postal_events as prior')
-                                ->whereColumn('prior.postal_package_id', 'postal_events.postal_package_id')
-                                ->whereIn('prior.source_event', ['168', '2239', '2240', '2241', '240', '296', '4400', '4401'])
-                                ->whereRaw('(prior.event_at < postal_events.event_at OR (prior.event_at = postal_events.event_at AND prior.id < postal_events.id))');
-
-                            if ($category === 'En Camino') {
-                                $classification->where($transitText);
-                            } elseif ($category === 'Recibido Destino') {
-                                $classification->where($destinationText)
-                                    ->orWhereExists($priorTransit);
-                            } else {
-                                $classification->whereNotExists($priorTransit)
-                                    ->where(function ($otherStage) use ($transitText, $destinationText): void {
-                                        $otherStage->whereNull('event_name')
-                                            ->orWhere(function ($withoutStage) use ($transitText, $destinationText): void {
-                                                foreach (['%tránsito%', '%transito%', '%en camino%', '%destino%', '%oficina de entrega%', '%ventanilla%', '%recojo%', '%retiro%'] as $term) {
-                                                    $withoutStage->whereRaw('LOWER(event_name) NOT LIKE ?', [$term]);
-                                                }
-                                            });
-                                    });
-                            }
-                        });
-                });
             }
             if ($uncodedEventNames !== []) {
                 $matching->orWhereHas('latestEvent', function (Builder $events) use ($uncodedEventNames): void {

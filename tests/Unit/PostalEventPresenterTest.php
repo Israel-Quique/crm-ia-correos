@@ -42,7 +42,7 @@ class PostalEventPresenterTest extends TestCase
             $presenter->describe('nacional', '4477', 'Asignado a CARTERO por Ana de prueba.'),
         );
         $this->assertSame(
-            'Recibido Destino',
+            'Ventanilla',
             $presenter->category('nacional', '312', 'Paquete recibido en oficina de entrega'),
         );
     }
@@ -70,33 +70,57 @@ class PostalEventPresenterTest extends TestCase
         $presenter = new PostalEventPresenter;
 
         $this->assertSame('En Camino', $presenter->category('nacional', '168', ''));
-        $this->assertSame('Sin movimientos o sin clasificación confiable', $presenter->category('internacional', '168', ''));
+        $this->assertSame('Sin clasificación confiable', $presenter->category('internacional', '168', ''));
         $this->assertSame('Entregado', $presenter->category('internacional', '37', ''));
-        $this->assertSame('Sin movimientos o sin clasificación confiable', $presenter->category('nacional', '37', ''));
+        $this->assertSame('Sin clasificación confiable', $presenter->category('nacional', '37', ''));
     }
 
     public function test_official_event_catalogs_use_scope_specific_categories(): void
     {
         $presenter = new PostalEventPresenter;
         $nationalCodes = [
+            '2242' => 'Recibido Origen',
             '295' => 'Recibido Origen',
             '297' => 'Recibido Origen',
+            '318' => 'Recibido Origen',
+            '2238' => 'Recibido Origen',
             '168' => 'En Camino',
-            '312' => 'Recibido Destino',
-            '4409' => 'Cartero',
-            '316' => 'Entregado',
-            '315' => 'Cartero',
-            '3345' => 'Cancelado',
-            '4402' => 'Cancelado',
-            '4404' => 'Cancelado',
-            '4405' => 'Cancelado',
             '2239' => 'En Camino',
             '2240' => 'En Camino',
             '2241' => 'En Camino',
             '240' => 'En Camino',
-            '318' => 'Recibido Origen',
+            '296' => 'En Camino',
             '4400' => 'En Camino',
             '4401' => 'En Camino',
+            '183' => 'Recibido Destino',
+            '2103' => 'Recibido Destino',
+            '310' => 'Recibido Destino',
+            '4410' => 'Recibido Destino',
+            '4468' => 'Recibido Destino',
+            '4469' => 'Recibido Destino',
+            '4471' => 'Recibido Destino',
+            '4476' => 'Recibido Destino',
+            '4403' => 'Recibido Destino',
+            '173' => 'Recibido Destino',
+            '172' => 'Recibido Destino',
+            '312' => 'Ventanilla',
+            '4478' => 'Ventanilla',
+            '316' => 'Entregado',
+            '315' => 'Cartero',
+            '4409' => 'Cartero',
+            '4477' => 'Cartero',
+            '4479' => 'Cartero',
+            '4475' => 'Cartero',
+            '4407' => 'Cartero',
+            '3345' => 'Cancelado',
+            '4402' => 'Cancelado',
+            '4404' => 'Cancelado',
+            '4405' => 'Cancelado',
+            '4470' => 'Cancelado',
+            '4472' => 'Cancelado',
+            '4473' => 'Cancelado',
+            '4481' => 'Cancelado',
+            '4408' => 'Sin clasificación confiable',
         ];
         $internationalCodes = [
             '1' => 'Origen y llegada',
@@ -136,16 +160,17 @@ class PostalEventPresenterTest extends TestCase
             $this->assertSame($category, $presenter->category('internacional', $code, ''));
         }
         $this->assertSame(
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
             $presenter->category('internacional', '1252', 'Aduana'),
         );
     }
 
-    public function test_national_code_297_uses_event_text_and_prior_transit_context(): void
+    public function test_national_code_297_is_always_classified_as_origin(): void
     {
         $presenter = new PostalEventPresenter;
-        $this->assertSame('En Camino', $presenter->category('nacional', '297', 'Paquete recibido en oficina origen de tránsito'));
-        $this->assertSame('Recibido Destino', $presenter->category('nacional', '297', 'Paquete recibido en oficina de destino'));
+        $this->assertSame('Recibido Origen', $presenter->category('nacional', '297', 'Paquete recibido en oficina origen de tránsito'));
+        $this->assertSame('Recibido Origen', $presenter->category('nacional', '297', 'Paquete recibido en oficina de destino'));
+        $this->assertSame('Recibido Origen', $presenter->category('nacional', '297', 'Disponible para recojo en ventanilla'));
 
         $package = new PostalPackage(['scope' => 'nacional']);
         $package->setRelation('events', collect([
@@ -153,8 +178,26 @@ class PostalEventPresenterTest extends TestCase
             new PostalEvent(['source_event' => '297', 'event_name' => 'Actualización de recibo', 'event_at' => '2025-01-02 10:00:00']),
         ]));
 
-        $this->assertSame('Recibido Destino', $presenter->currentCategory($package));
-        $this->assertSame('Recibido Destino', $presenter->categoryForEvent($package, $package->events->last()));
+        $this->assertSame('Recibido Origen', $presenter->currentCategory($package));
+        $this->assertSame('Recibido Origen', $presenter->categoryForEvent($package, $package->events->last()));
+    }
+
+    public function test_national_pickup_is_separate_from_destination(): void
+    {
+        $presenter = new PostalEventPresenter;
+
+        $this->assertSame(
+            'Ventanilla',
+            $presenter->category('nacional', null, 'Paquete recibido en oficina de entrega'),
+        );
+        $this->assertSame(
+            'Ventanilla',
+            $presenter->category('nacional', null, 'Disponible para recojo en ventanilla'),
+        );
+        $this->assertSame(
+            'Recibido Destino',
+            $presenter->category('nacional', null, 'Paquete recibido en oficina de destino'),
+        );
     }
 
     public function test_future_events_do_not_override_the_latest_valid_event(): void
@@ -187,11 +230,11 @@ class PostalEventPresenterTest extends TestCase
         $presenter = new PostalEventPresenter;
 
         $this->assertSame(
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
             $presenter->category('nacional', null, 'En clasificación especial'),
         );
         $this->assertSame(
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
             $presenter->category('nacional', null, 'Enviado a Aduana'),
         );
         $this->assertSame(
@@ -260,7 +303,7 @@ class PostalEventPresenterTest extends TestCase
         );
         $this->assertStringNotContainsString('Ana de prueba', $presented);
         $this->assertSame(
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
             (new PostalEventPresenter)->category('nacional', '999', 'Entregado'),
         );
         $this->assertSame(
@@ -268,7 +311,7 @@ class PostalEventPresenterTest extends TestCase
             (new PostalEventPresenter)->describe('nacional', '999', 'Entregado'),
         );
         $this->assertSame(
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
             (new PostalEventPresenter)->category('nacional', null, ''),
         );
     }
@@ -283,7 +326,7 @@ class PostalEventPresenterTest extends TestCase
             'Ventanilla',
             'Entregado',
             'Cancelado',
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
         ], (new PostalEventPresenter)->categories('nacional'));
         $this->assertSame([
             'Origen y llegada',
@@ -293,7 +336,11 @@ class PostalEventPresenterTest extends TestCase
             'Ventanilla',
             'Entregado',
             'Importación detenida',
-            'Sin movimientos o sin clasificación confiable',
+            'Sin clasificación confiable',
         ], (new PostalEventPresenter)->categories('internacional'));
+        $this->assertSame(['4408'], array_map(
+            'strval',
+            (new PostalEventPresenter)->categoryCodes('nacional', 'Sin clasificación confiable'),
+        ));
     }
 }

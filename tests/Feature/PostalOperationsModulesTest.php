@@ -63,7 +63,7 @@ class PostalOperationsModulesTest extends TestCase
             ->assertSee('Estado del envío')
             ->assertSee('Cartero')
             ->assertSee('El paquete fue asignado a un cartero para intentar la entrega.')
-            ->assertSee('Sin movimientos o sin clasificación confiable')
+            ->assertSee('Sin clasificación confiable')
             ->assertDontSee('Ana de prueba')
             ->assertDontSee('4477')
             ->assertDontSee('Código')
@@ -241,7 +241,7 @@ class PostalOperationsModulesTest extends TestCase
         $national297Destination = $this->createPackage('siop', 'nacional', 'NA123456786');
         PostalEvent::create([
             'postal_package_id' => $national297Destination->id,
-            'source_event' => '297',
+            'source_event' => '183',
             'event_name' => 'Paquete recibido en oficina de destino',
             'event_at' => now(),
         ]);
@@ -259,6 +259,13 @@ class PostalOperationsModulesTest extends TestCase
             'postal_package_id' => $nationalPickupCode->id,
             'source_event' => '312',
             'event_name' => 'Paquete recibido en oficina de destino',
+            'event_at' => now(),
+        ]);
+        $nationalPickupAttempt = $this->createPackage('siop', 'nacional', 'NA123456793');
+        PostalEvent::create([
+            'postal_package_id' => $nationalPickupAttempt->id,
+            'source_event' => '4478',
+            'event_name' => 'Intento de entrega registrado',
             'event_at' => now(),
         ]);
         $nationalPastPickup = $this->createPackage('siop', 'nacional', 'NA123456790');
@@ -301,24 +308,27 @@ class PostalOperationsModulesTest extends TestCase
             ->assertSee('<option value="category:En%20Camino">En Camino</option>', false)
             ->assertSee('<option value="category:Ventanilla">Ventanilla</option>', false)
             ->assertDontSee('<option value="category:Cancelado">Cancelado</option>', false)
-            ->assertDontSee('<option value="category:Sin%20movimientos%20o%20sin%20clasificaci%C3%B3n%20confiable">Sin movimientos o sin clasificación confiable</option>', false)
+            ->assertDontSee('<option value="category:Sin%20clasificaci%C3%B3n%20confiable">Sin clasificación confiable</option>', false)
             ->assertDontSee('Aduana')
             ->assertSee('Recibido Origen')
             ->set('eventFilter', 'category:'.rawurlencode('En Camino'))
             ->assertSee('NA123456781')
-            ->assertSee('NA123456785')
+            ->assertDontSee('NA123456785')
             ->assertDontSee('NA123456786')
             ->assertDontSee('NA123456782')
             ->assertDontSee('NA123456790')
             ->set('eventFilter', 'category:'.rawurlencode('Recibido Destino'))
             ->assertSee('NA123456786')
+            ->assertDontSee('NA123456789')
             ->assertDontSee('NA123456785')
             ->set('eventFilter', 'category:'.rawurlencode('Recibido Origen'))
             ->assertSee('NA123456787')
+            ->assertSee('NA123456785')
             ->assertDontSee('NA123456786')
             ->set('eventFilter', 'category:Ventanilla')
             ->assertSee('NA123456788')
             ->assertSee('NA123456789')
+            ->assertSee('NA123456793')
             ->assertDontSee('NA123456786')
             ->assertDontSee('NA123456790')
             ->set('eventFilter', 'category:Entregado')
@@ -327,10 +337,10 @@ class PostalOperationsModulesTest extends TestCase
             ->set('eventFilter', '')
             ->assertSee('El sistema marca el paquete como entregado.')
             ->call('openPackage', $nationalPastPickup->id)
-            ->assertSee('Tu paquete ya llegó a la oficina de entrega o destino y está listo para entregar o recoger')
+            ->assertSee('El paquete llegó a una oficina de entrega o ventanilla')
             ->assertSee('El sistema marca el paquete como entregado.')
-            ->set('eventFilter', 'category:'.rawurlencode('Sin movimientos o sin clasificación confiable'))
-            ->assertSee('Mostrando 1–10 de 10')
+            ->set('eventFilter', 'category:'.rawurlencode('Sin clasificación confiable'))
+            ->assertSee('Mostrando 1–11 de 11')
             ->call('openPackage', $nationalWithoutEvent->id)
             ->assertSee('Sin evento')
             ->set('scope', 'internacional')
@@ -342,11 +352,11 @@ class PostalOperationsModulesTest extends TestCase
             ->assertSee('Última milla')
             ->assertSee('<option value="category:Ventanilla">Ventanilla</option>', false)
             ->assertDontSee('<option value="category:Importaci%C3%B3n%20detenida">Importación detenida</option>', false)
-            ->assertDontSee('<option value="category:Sin%20movimientos%20o%20sin%20clasificaci%C3%B3n%20confiable">Sin movimientos o sin clasificación confiable</option>', false)
+            ->assertDontSee('<option value="category:Sin%20clasificaci%C3%B3n%20confiable">Sin clasificación confiable</option>', false)
             ->set('eventFilter', 'category:'.rawurlencode('Importación detenida'))
             ->assertSee('RR123456781XX')
             ->assertSee('Mostrando 1–2 de 2')
-            ->set('eventFilter', 'category:'.rawurlencode('Sin movimientos o sin clasificación confiable'))
+            ->set('eventFilter', 'category:'.rawurlencode('Sin clasificación confiable'))
             ->assertSee('RR123456781XX')
             ->assertSee('Mostrando 1–2 de 2')
             ->set('eventFilter', '__sin_evento__')

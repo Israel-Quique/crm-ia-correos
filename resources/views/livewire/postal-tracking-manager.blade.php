@@ -25,7 +25,7 @@
                 @php($latestEvent = $package->latestEvent)
                 <tr class="tracking-row" wire:key="tracking-package-{{ $package->id }}" wire:click="openPackage({{ $package->id }})" tabindex="0" role="button" aria-label="Ver eventos de {{ $package->tracking_number }}">
                     <td>{{ $package->tracking_number }}</td><td>{{ $package->sender ?: '—' }}</td><td>{{ $package->recipient ?: '—' }}</td>
-                    <td><strong class="tracking-event-category">{{ $package->display_category ?: 'Sin movimientos o sin clasificación confiable' }}</strong><br>{{ $package->display_status ?: 'Aún no hay movimientos registrados.' }}</td>
+                    <td><strong class="tracking-event-category">{{ $package->display_category ?: 'Sin clasificación confiable' }}</strong><br>{{ $package->display_status ?: 'Aún no hay movimientos registrados.' }}</td>
                     <td>{{ ($latestEvent?->event_at ?: $package->updated_at_api)?->format('d/m/Y H:i') ?: '—' }}</td>
                 </tr>
             @empty
@@ -73,7 +73,7 @@
         <div class="tracking-overlay" wire:key="tracking-detail-{{ $selectedPackage->id }}" x-data="{ open: true }" x-show="open">
             <section class="card tracking-detail" role="dialog" aria-modal="true" aria-labelledby="tracking-detail-title">
                 <div class="modal-head"><div><h2 id="tracking-detail-title">{{ $selectedPackage->tracking_number }}</h2><p>{{ $selectedPackage->sender ?: 'Remitente desconocido' }} → {{ $selectedPackage->recipient ?: 'Destinatario desconocido' }}</p></div><button class="modal-close" type="button" wire:click="closePackage" x-on:click="open = false" aria-label="Cerrar">×</button></div>
-                <div class="tracking-detail-summary"><span><strong>Clasificación:</strong> {{ $selectedPackage->display_category ?: 'Sin movimientos o sin clasificación confiable' }}</span><span><strong>Estado del envío:</strong> {{ $selectedPackage->display_status ?: 'Aún no hay movimientos registrados.' }}</span><span><strong>Tipo de envío:</strong> {{ $selectedPackage->scope === 'nacional' ? 'Nacional' : 'Internacional' }}</span><span><strong>Fuente de eventos:</strong> {{ $selectedPackage->scope === 'nacional' ? 'SIOP' : 'SITRA' }}</span>@if($selectedPackage->destination_branch)<span><strong>Oficina de destino:</strong> {{ $selectedPackage->destination_branch }}</span>@endif</div>
+                <div class="tracking-detail-summary"><span><strong>Clasificación:</strong> {{ $selectedPackage->display_category ?: 'Sin clasificación confiable' }}</span><span><strong>Estado del envío:</strong> {{ $selectedPackage->display_status ?: 'Aún no hay movimientos registrados.' }}</span><span><strong>Tipo de envío:</strong> {{ $selectedPackage->scope === 'nacional' ? 'Nacional' : 'Internacional' }}</span><span><strong>Fuente de eventos:</strong> {{ $selectedPackage->scope === 'nacional' ? 'SIOP' : 'SITRA' }}</span>@if($selectedPackage->destination_branch)<span><strong>Oficina de destino:</strong> {{ $selectedPackage->destination_branch }}</span>@endif</div>
                 <div class="tracking-detail-layout">
                     <section class="tracking-history-panel" aria-label="Historial de movimientos">
                         <p class="tracking-history-note">Movimientos más recientes primero.</p>
