@@ -46,7 +46,7 @@ class PostalCampaignRegistry extends Component
         return match ($this->channel) {
             'whatsapp' => 'WhatsApp',
             'sms' => 'SMS',
-            'email' => 'Correo electrónico',
+            'email' => 'correo electrónico',
             default => 'Todos los medios',
         };
     }

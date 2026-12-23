@@ -5,8 +5,8 @@
 <div class="welcome">
     <div class="registry-page-heading">
         <span class="registry-eyebrow">MENSAJERÍA · GESTIÓN</span>
-        <h1>Campañas @if($isSending)<span class="registry-system-badge"><i></i>Envíos activos</span>@endif</h1>
-        <p>Gestión unificada de campañas nacionales e internacionales. Organiza, programa y supervisa tus envíos.</p>
+        <h1>Campañas de {{ $this->channelLabel }} @if($isSending)<span class="registry-system-badge"><i></i>Envíos activos</span>@endif</h1>
+        <p>Gestiona por separado tus campañas de {{ $this->channelLabel }}. Organiza y supervisa tus envíos.</p>
     </div>
     <div class="registry-header-actions">
         @if($channel === 'email')
@@ -15,6 +15,19 @@
         <button type="button" class="primary-btn registry-create-trigger" x-on:click="document.getElementById('registryCreateCampaign').showModal()" wire:click="openCreateCampaign"><span aria-hidden="true">＋</span> Crear campaña</button>
     </div>
 </div>
+<nav class="registry-channel-nav" aria-label="Canal de campañas">
+    @foreach([
+        'whatsapp' => ['label' => 'WhatsApp', 'route' => 'postal-campaigns.whatsapp'],
+        'sms' => ['label' => 'SMS', 'route' => 'postal-campaigns.sms'],
+        'email' => ['label' => 'Correo electrónico', 'route' => 'postal-campaigns.email'],
+    ] as $channelKey => $channelTab)
+        <a class="registry-channel-link {{ $channel === $channelKey ? 'active' : '' }}"
+           href="{{ route($channelTab['route']) }}"
+           @if($channel === $channelKey) aria-current="page" @endif>
+            {{ $channelTab['label'] }}
+        </a>
+    @endforeach
+</nav>
 @if($campaignFeedback)<div class="card" role="status">{{ $campaignFeedback }}</div>@endif
 @if($campaignError)<div class="card" role="alert">{{ $campaignError }}</div>@endif
 <section class="registry-summary" aria-label="Resumen de campañas">
@@ -236,6 +249,10 @@
     .postal-registry-page .welcome p{max-width:560px;margin:8px 0 0;color:#64788b;font-size:13px;line-height:1.55}
     .postal-registry-page .registry-create-trigger{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none;min-height:44px;padding:0 18px;border:1px solid #e1ad2b;border-radius:11px;background:linear-gradient(135deg,#fbd34d,#f3bd30);color:#182a3b;box-shadow:0 5px 12px #c28b1e2b;transition:transform .18s ease,box-shadow .18s ease}
     .postal-registry-page .registry-create-trigger:hover{transform:translateY(-1px);box-shadow:0 8px 18px #c28b1e45}
+    .registry-channel-nav{display:flex;gap:8px;padding:6px;border:1px solid #dfe7ef;border-radius:13px;background:#f5f8fb}
+    .registry-channel-link{display:flex;flex:1;align-items:center;justify-content:center;min-height:42px;padding:8px 12px;border:1px solid transparent;border-radius:9px;color:#526b80;font-size:12px;font-weight:700;text-align:center;text-decoration:none;transition:background .15s ease,color .15s ease,border-color .15s ease}
+    .registry-channel-link:hover{background:#eaf0f5;color:#18324b}
+    .registry-channel-link.active{border-color:#e4bd5c;background:#fff;color:#102a43;box-shadow:0 2px 6px #17365d0d}
     .registry-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
     .registry-summary-card{position:relative;min-width:0;padding:18px 19px;border:1px solid #e0e8ef;border-radius:14px;background:#fff;box-shadow:0 5px 16px #17365d08}
     .registry-summary-card:before{position:absolute;inset:0 auto 0 0;width:3px;border-radius:14px 0 0 14px;background:#d9a625;content:""}
@@ -294,11 +311,16 @@
     .registry-pagination .secondary-btn{width:auto;min-height:32px;padding:6px 10px;border-radius:8px;font-size:10px}
     .postal-registry-page .card[role="status"],.postal-registry-page .card[role="alert"]{margin:0;border-radius:11px}
     @media(max-width:1100px){.registry-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.postal-registry-page .registry-filter-dates{grid-template-columns:repeat(2,minmax(0,1fr))}.postal-registry-page .registry-clear-filters{grid-column:1/-1;justify-self:start}}
+    @media(max-width:500px){.registry-channel-nav{gap:4px;padding:4px}.registry-channel-link{min-height:40px;padding:6px 4px;font-size:10px}}
     @media(max-width:700px){.postal-registry-page{gap:14px;padding:18px 12px 28px}.postal-registry-page .welcome{align-items:flex-start;flex-direction:column;gap:17px;min-height:0;padding:20px}.postal-registry-page .welcome:after{right:-135px}.postal-registry-page .welcome h1{font-size:26px}.postal-registry-page .registry-create-trigger{width:100%}.registry-summary{gap:9px}.registry-summary-card{padding:14px 13px}.registry-summary-card>strong{font-size:25px}.registry-summary-label{align-items:flex-start;font-size:10px}.registry-summary-label .summary-icon{width:27px;height:27px}.registry-filters-panel{padding:14px}.registry-filters-heading{align-items:flex-start}.registry-filters-heading>div{align-items:flex-start}.registry-section-icon{width:33px;height:33px;flex:none}.registry-filters-heading h2{font-size:14px}.registry-filters-heading .result-count{padding:6px 8px;font-size:10px}.postal-registry-page .registry-filter-main,.postal-registry-page .registry-filter-dates{grid-template-columns:minmax(0,1fr)}.postal-registry-page .registry-filter-dates{gap:12px}.postal-registry-page .registry-clear-filters{grid-column:auto;width:100%}.registry-list-heading{align-items:flex-start;padding:15px}.registry-table-footer{align-items:flex-start;flex-direction:column;padding:13px 15px}.registry-pagination{width:100%;justify-content:space-between}.registry-pagination .secondary-btn{width:auto}}
     @media(max-width:380px){.registry-summary-card{padding:12px 10px}.registry-summary-card>small{font-size:10px}.registry-summary-label .summary-icon{display:none}.registry-filters-heading .result-count{max-width:92px;text-align:center}}
     body.night-mode .postal-registry-page .welcome,body.dark .postal-registry-page .welcome,body.theme-dark .postal-registry-page .welcome{border-color:#334766;border-left-color:#facc15;background:linear-gradient(115deg,#111f30,#18283a 70%,#242c32)}
     body.night-mode .postal-registry-page .welcome h1,body.dark .postal-registry-page .welcome h1,body.theme-dark .postal-registry-page .welcome h1{color:#f8fafc}
     body.night-mode .postal-registry-page .welcome p,body.dark .postal-registry-page .welcome p,body.theme-dark .postal-registry-page .welcome p{color:#aabbd0}
+    body.night-mode .registry-channel-nav,body.dark .registry-channel-nav,body.theme-dark .registry-channel-nav{border-color:#263858;background:#111f33}
+    body.night-mode .registry-channel-link,body.dark .registry-channel-link,body.theme-dark .registry-channel-link{color:#b4c3d2}
+    body.night-mode .registry-channel-link:hover,body.dark .registry-channel-link:hover,body.theme-dark .registry-channel-link:hover{background:#182a40;color:#f1f5f9}
+    body.night-mode .registry-channel-link.active,body.dark .registry-channel-link.active,body.theme-dark .registry-channel-link.active{border-color:#8b6a1a;background:#24344a;color:#f8fafc}
     body.night-mode .registry-summary-card,body.dark .registry-summary-card,body.theme-dark .registry-summary-card,body.night-mode .registry-filters-panel,body.dark .registry-filters-panel,body.theme-dark .registry-filters-panel,body.night-mode .registry-table-card,body.dark .registry-table-card,body.theme-dark .registry-table-card{border-color:#263858;background:#0f1b2d}
     body.night-mode .registry-summary-card>strong,body.dark .registry-summary-card>strong,body.theme-dark .registry-summary-card>strong,body.night-mode .registry-filters-heading h2,body.dark .registry-filters-heading h2,body.theme-dark .registry-filters-heading h2,body.night-mode .registry-list-heading h2,body.dark .registry-list-heading h2,body.theme-dark .registry-list-heading h2,body.night-mode .registry-campaign-name strong,body.dark .registry-campaign-name strong,body.theme-dark .registry-campaign-name strong{color:#f1f5f9}
     body.night-mode .registry-summary-label,body.dark .registry-summary-label,body.theme-dark .registry-summary-label,body.night-mode .registry-summary-card>small,body.dark .registry-summary-card>small,body.theme-dark .registry-summary-card>small,body.night-mode .registry-filters-heading p,body.dark .registry-filters-heading p,body.theme-dark .registry-filters-heading p,body.night-mode .registry-list-heading p,body.dark .registry-list-heading p,body.theme-dark .registry-list-heading p{color:#9aafc4}

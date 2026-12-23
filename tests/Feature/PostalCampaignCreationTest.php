@@ -219,9 +219,11 @@ class PostalCampaignCreationTest extends TestCase
             ->assertRedirect(route('postal-campaigns.whatsapp'));
         $this->get(route('postal-campaigns.whatsapp'))
             ->assertOk()
-            ->assertSee('<summary class="nav-label">CAMPAÑAS</summary>', false)
-            ->assertSee('<details class="nav-group" data-compact="CA" open>', false)
-            ->assertSee('href="'.route('postal-campaigns').'"', false)
+            ->assertSee('<summary class="nav-label">CAMPAÑAS POSTALES</summary>', false)
+            ->assertSee('<summary class="nav-label">WHATSAPP</summary>', false)
+            ->assertSee('<details class="nav-group" data-compact="WA" open>', false)
+            ->assertSee('<summary class="nav-label">SMS</summary>', false)
+            ->assertSee('<summary class="nav-label">CORREO</summary>', false)
             ->assertSee('href="'.route('postal-campaigns.whatsapp').'"', false)
             ->assertSee('href="'.route('postal-campaigns.sms').'"', false)
             ->assertSee('href="'.route('postal-campaigns.email').'"', false)
@@ -230,6 +232,14 @@ class PostalCampaignCreationTest extends TestCase
             ->assertSee('<em>Mensajes predeterminados · Nacional</em>', false)
             ->assertSee('href="'.route('postal-campaign-templates.international').'"', false)
             ->assertSee('<em>Mensajes predeterminados · Internacional</em>', false);
+
+        $this->get(route('postal-campaigns.sms'))
+            ->assertOk()
+            ->assertSee('<details class="nav-group" data-compact="SM" open>', false);
+
+        $this->get(route('postal-campaigns.email'))
+            ->assertOk()
+            ->assertSee('<details class="nav-group" data-compact="CO" open>', false);
 
         $this->get(route('meta-message-templates'))
             ->assertOk()
@@ -258,16 +268,25 @@ class PostalCampaignCreationTest extends TestCase
         }
 
         Livewire::test(PostalCampaignRegistry::class, ['channel' => 'whatsapp'])
+            ->assertSee('Campañas de WhatsApp')
+            ->assertSee('href="'.route('postal-campaigns.whatsapp').'"', false)
+            ->assertSee('aria-current="page"', false)
             ->assertSee('Campaña whatsapp')
             ->assertDontSee('Campaña sms')
             ->assertDontSee('Campaña email');
 
         Livewire::test(PostalCampaignRegistry::class, ['channel' => 'sms'])
+            ->assertSee('Campañas de SMS')
+            ->assertSee('href="'.route('postal-campaigns.sms').'"', false)
+            ->assertSee('aria-current="page"', false)
             ->assertSee('Campaña sms')
             ->assertDontSee('Campaña whatsapp')
             ->assertDontSee('Campaña email');
 
         Livewire::test(PostalCampaignRegistry::class, ['channel' => 'email'])
+            ->assertSee('Campañas de correo electrónico')
+            ->assertSee('href="'.route('postal-campaigns.email').'"', false)
+            ->assertSee('aria-current="page"', false)
             ->assertSee('Campaña email')
             ->assertDontSee('Campaña whatsapp')
             ->assertDontSee('Campaña sms');

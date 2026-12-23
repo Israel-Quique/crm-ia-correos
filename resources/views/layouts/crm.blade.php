@@ -83,11 +83,8 @@
             </a>
             @endif
             @if($topUser?->hasPermission('gestionar-campanas'))
-            <details class="nav-group" data-compact="CA" {{ request()->routeIs('postal-campaigns*', 'postal-campaign-templates*', 'promotions')?'open':'' }}>
-                <summary class="nav-label">CAMPAÑAS</summary>
-                <a class="nav-item {{ request()->routeIs('postal-campaigns*')?'active':'' }}" href="{{ route('postal-campaigns') }}">
-                    <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas</em>
-                </a>
+            <details class="nav-group" data-compact="CA" {{ request()->routeIs('postal-campaign-templates*', 'promotions')?'open':'' }}>
+                <summary class="nav-label">CAMPAÑAS POSTALES</summary>
                 <a class="nav-item {{ request()->routeIs('promotions')?'active':'' }}" href="{{ route('promotions') }}">
                     <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-bolt"></use></svg></span><em>Promociones</em>
                 </a>
@@ -97,12 +94,21 @@
                 <a class="nav-item {{ request()->routeIs('postal-campaign-templates.international')?'active':'' }}" href="{{ route('postal-campaign-templates.international') }}">
                     <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-file"></use></svg></span><em>Mensajes predeterminados · Internacional</em>
                 </a>
+            </details>
+            <details class="nav-group" data-compact="WA" {{ request()->routeIs('postal-campaigns.whatsapp')?'open':'' }}>
+                <summary class="nav-label">WHATSAPP</summary>
                 <a class="nav-item {{ request()->routeIs('postal-campaigns.whatsapp')?'active':'' }}" href="{{ route('postal-campaigns.whatsapp') }}">
                     <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas WhatsApp</em>
                 </a>
+            </details>
+            <details class="nav-group" data-compact="SM" {{ request()->routeIs('postal-campaigns.sms')?'open':'' }}>
+                <summary class="nav-label">SMS</summary>
                 <a class="nav-item {{ request()->routeIs('postal-campaigns.sms')?'active':'' }}" href="{{ route('postal-campaigns.sms') }}">
                     <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas SMS</em>
                 </a>
+            </details>
+            <details class="nav-group" data-compact="CO" {{ request()->routeIs('postal-campaigns.email', 'email.*')?'open':'' }}>
+                <summary class="nav-label">CORREO</summary>
                 <a class="nav-item {{ request()->routeIs('postal-campaigns.email')?'active':'' }}" href="{{ route('postal-campaigns.email') }}">
                     <span class="nav-icon" aria-hidden="true"><svg><use href="#nav-send"></use></svg></span><em>Campañas de correo</em>
                 </a>
